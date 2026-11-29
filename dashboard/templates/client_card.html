@@ -98,7 +98,14 @@
           <span class="muted">· אין תור ביומן להיום. בחרו סוג טיפול ורשמו פרטים</span>
           {% else %}
           <strong>{% if row.date == today_key %}היום · {% endif %}{{ row.date_display }}</strong>
-          <span class="muted">· {{ row.treatment }} · {{ row.price|int }}₪</span>
+          <span class="muted">· {{ row.treatment }}</span>
+          <label class="price-box">
+            <input type="hidden" name="price_date" value="{{ row.date }}">
+            <input type="text" inputmode="decimal" name="visit_price" aria-label="מחיר"
+                   value="{{ (row.price_override|int if row.price_override == row.price_override|int else row.price_override) if row.price_override is not none else '' }}"
+                   placeholder="{{ row.list_price|int }}">₪
+            {% if row.price_override is not none and row.price_override != row.list_price %}<span class="muted">(מחירון {{ row.list_price|int }}₪)</span>{% endif %}
+          </label>
           {% endif %}
           <input type="hidden" name="date" value="{{ row.date }}">
         </div>
@@ -150,6 +157,9 @@
 <footer>השדות הידניים נשמרים בגיליון נפרד - היומן עצמו נשאר read-only, כלום לא נכתב אליו.</footer>
 
 <style>
+  .price-box { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 6px; }
+  .price-box input[name="visit_price"] { width: 72px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; text-align: center; }
+  .price-box input[name="visit_price"]::placeholder { color: var(--muted); font-weight: 400; }
   .copy-prev { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 700; margin-inline-end: 6px; }
   .copy-msg { font-size: 12px; margin-inline-end: 6px; }
   .visit-note { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }

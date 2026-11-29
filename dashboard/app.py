@@ -39,9 +39,10 @@ PRICES_SHEET_WRITE_START = "Prices!A2"
 # המחירון - לא ביומן, שנשאר read-only. כל ביקור יכול להכיל כמה "שורות פרטים"
 # (RowIndex) - בעיקר לצבע, כשמערבבים שני מספרי צבע באותו ביקור.
 # עמודות: Client, Date, TreatmentType, RowIndex, Company, TypeDetail, Number,
-# Amount, OxidantType, OxidantAmount, VisitNote.
+# Amount, OxidantType, OxidantAmount, VisitNote, Price.
 # VisitNote - הערה אחת לכל ביקור (לקוח+תאריך), נשמרת רק בשורה הראשונה (RowIndex 0).
-CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:K5000"
+# Price - מחיר ששולם בפועל בביקור, כשהוא שונה מהמחירון (ריק = לפי המחירון).
+CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:L5000"
 CLIENT_NOTES_SHEET_WRITE_START = "ClientNotes!A2"
 
 # אפליקציית המספרה (צ'ק-אין בברקוד + כרטיסייה):
@@ -368,6 +369,11 @@ def load_client_notes():
             entry["treatment_type"] = treatment_type
         if len(row) > 10 and row[10].strip() and not entry["note"]:
             entry["note"] = row[10]
+        if len(row) > 11 and row[11].strip() and entry.get("price") is None:
+            try:
+                entry["price"] = float(row[11])
+            except ValueError:
+                pass
         entry["details"].append((row_index, detail))
 
     for entry in notes.values():
@@ -394,6 +400,7 @@ def save_client_notes(notes):
                 d.get("company", ""), d.get("type_detail", ""), d.get("number", ""),
                 d.get("amount", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", ""),
                 entry.get("note", "") if idx == 0 else "",
+                (entry["price"] if entry.get("price") is not None else "") if idx == 0 else "",
             ])
     if rows:
         service.spreadsheets().values().update(
@@ -491,8 +498,15 @@ def parse_event(ev, color_id_to_treatment=None):
     return customer, treatment, dt
 
 
-def compute_stats(events, prices, price_colors=None):
+def load_price_overrides():
+    """(לקוח, תאריך מקומי YYYY-MM-DD) -> מחיר שעודכן ידנית בכרטסת."""
+    return {key: e["price"] for key, e in load_client_notes().items() if e.get("price") is not None}
+
+
+def compute_stats(events, prices, price_colors=None, price_overrides=None):
     normalized_prices = {normalize_treatment_name(name): price for name, price in prices.items()}
+    price_overrides = price_overrides or {}
+    used_overrides = set()
     color_id_to_treatment = {color_id: name for name, color_id in (price_colors or {}).items()}
     now = datetime.datetime.now(datetime.timezone.utc)
 
@@ -518,7 +532,13 @@ def compute_stats(events, prices, price_colors=None):
         customer, treatment, dt = parsed
 
         price = normalized_prices.get(treatment)
-        if price is None:
+        visit_key = (customer, dt.astimezone(LOCAL_TZ).strftime("%Y-%m-%d"))
+        if visit_key in price_overrides:
+            # מחיר שעודכן בכרטסת גובר על המחירון. אם יש באותו יום כמה תורים לאותו
+            # לקוח, המחיר שעודכן הוא של כל הביקור - נספר פעם אחת, בתור הראשון.
+            price = 0 if visit_key in used_overrides else price_overrides[visit_key]
+            used_overrides.add(visit_key)
+        elif price is None:
             missing_prices.add(treatment)
             price = 0
 
@@ -601,7 +621,7 @@ def api_data():
         events = get_cached_events(force=force)
         prices = load_prices()
         price_colors = load_price_colors()
-        _cache["data"] = compute_stats(events, prices, price_colors)
+        _cache["data"] = compute_stats(events, prices, price_colors, load_price_overrides())
         _cache["fetched_at"] = now
 
     payload = dict(_cache["data"])
@@ -736,13 +756,22 @@ def client_card(name):
             if detail_date and any(detail.values()):
                 details_by_date[detail_date].append(detail)
 
+        price_by_date = {}
+        for d, v in zip(request.form.getlist("price_date"), request.form.getlist("visit_price")):
+            v = v.strip().replace(",", ".").replace("₪", "")
+            if d.strip() and v:
+                try:
+                    price_by_date[d.strip()] = float(v)
+                except ValueError:
+                    pass
+
         note_by_date = {
             d.strip(): n.strip()
             for d, n in zip(request.form.getlist("note_date"), request.form.getlist("visit_note"))
             if d.strip()
         }
 
-        for date in set(treatment_type_by_date) | set(note_by_date):
+        for date in set(treatment_type_by_date) | set(note_by_date) | set(price_by_date):
             treatment_type = treatment_type_by_date.get(date, "")
             details = details_by_date.get(date, [])
             # השדה הישן של "הערה" בתוך השורה הועבר להערת הביקור - לא שומרים אותו פעמיים
@@ -751,11 +780,14 @@ def client_card(name):
                 details = [{**d, key: ""} for d in details]
                 details = [d for d in details if any(d.values())]
             note = note_by_date.get(date, "")
-            if not treatment_type and not details and not note:
+            price = price_by_date.get(date)
+            if not treatment_type and not details and not note and price is None:
                 continue
-            all_notes[(name, date)] = {"treatment_type": treatment_type, "details": details, "note": note}
+            all_notes[(name, date)] = {"treatment_type": treatment_type, "details": details,
+                                       "note": note, "price": price}
 
         save_client_notes(all_notes)
+        _cache["data"] = None  # ההכנסות יחושבו מחדש עם המחירים שעודכנו
         flash("הכרטסת עודכנה בהצלחה")
         return redirect(url_for("client_card", name=name))
 
@@ -789,7 +821,9 @@ def client_card(name):
             "date": date_key,
             "date_display": dt.strftime("%d/%m/%Y"),
             "treatment": treatment,
-            "price": normalized_prices.get(treatment, 0),
+            "price": note.get("price") if note and note.get("price") is not None else normalized_prices.get(treatment, 0),
+            "list_price": normalized_prices.get(treatment, 0),
+            "price_override": note.get("price") if note else None,
             # ברירת המחדל לסוג הטיפול היא מה שרשום ביומן לאותו ביקור - עם
             # אפשרות לשנות; ברגע שנשמר שינוי ידני, הוא גובר.
             "treatment_type": note.get("treatment_type") or treatment,
