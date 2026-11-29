@@ -52,6 +52,10 @@
   .sgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
   .sgrid label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
   .sgrid input { padding: 8px 10px; border-radius: 8px; font-size: 15px; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 50;
+    background: var(--gold-grad); color: var(--on-accent); font-weight: 800; padding: 12px 44px 12px 18px; border-radius: 12px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.5); max-width: calc(100% - 32px); }
+  .toast button { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: 0; font-size: 16px; cursor: pointer; color: inherit; }
   .disclaimer { border: 1px dashed var(--line); border-radius: 12px; padding: 12px; color: var(--muted); font-size: 13px; }
   @media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; } .cards .c:last-child { grid-column: span 2; } }
   @media (max-width: 520px) { th, td { padding: 7px 6px; font-size: 13px; } .hide-sm { display: none; } }
@@ -68,7 +72,9 @@
 </header>
 <datalist id="cats">{% for c in categories %}<option value="{{ c }}">{% endfor %}{% for c in tax_categories %}<option value="{{ c }}">{% endfor %}</datalist>
 <div class="wrap">
-  {% with messages = get_flashed_messages() %}{% for msg in messages %}<div class="flash">{{ msg }}</div>{% endfor %}{% endwith %}
+  {% with messages = get_flashed_messages() %}{% if messages %}
+  <div class="toast" id="toast" role="status">{% for msg in messages %}<div>{{ msg }}</div>{% endfor %}<button type="button" onclick="this.parentNode.remove()" aria-label="סגירה">✕</button></div>
+  {% endif %}{% endwith %}
 
   <div class="bar">
     <a class="btn-ghost" href="{{ url_for('finance_page', month=prev_month) }}">→ חודש קודם</a>
@@ -287,6 +293,7 @@
   <div class="disclaimer">כל החישובים כאן הם <b>הערכה</b> לתכנון ולמעקב, ולא תחליף לרואה חשבון או לדיווח הרשמי. הם לא כוללים, למשל: הפקדות לפנסיה ולקרן השתלמות, פחת על ציוד, הוצאות רכב מוכרות חלקית, ונקודות זיכוי נוספות (ילדים, תואר ועוד).</div>
 </div>
 <script>
+setTimeout(() => { const t = document.getElementById("toast"); if (t) t.remove(); }, 7000);
 function confirmDel(btn) {
   if (btn.dataset.armed) return true;
   btn.dataset.armed = "1"; const t = btn.textContent; btn.textContent = "לאשר?"; btn.style.color = "var(--danger)";
