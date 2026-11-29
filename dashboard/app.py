@@ -57,7 +57,7 @@ CHECKINS_SHEET_DATA_RANGE = "Checkins!A2:D20000"
 NOSHOWS_TAB = "NoShows"
 # סגירת יום: הסכום שנכנס בפועל בכל יום, לעומת מה שיוצא לפי היומן.
 DAILY_TAB = "DailyTotals"
-DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:D5000"
+DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:F5000"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -66,7 +66,7 @@ TAB_HEADERS = {
     CHECKINS_TAB: ["Time", "Phone", "Name", "IsNew"],
     BROADCASTS_TAB: ["Time", "Mode", "Status", "Message"],
     NOSHOWS_TAB: ["EventId", "Client", "Date", "MarkedAt"],
-    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt"],
+    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt", "Cash", "Credit"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -1493,25 +1493,39 @@ def calendar_by_day():
     return days
 
 
+def _num(v):
+    try:
+        return float(v) if str(v).strip() != "" else None
+    except ValueError:
+        return None
+
+
 def load_daily_totals():
-    """תאריך -> {"amount": float, "note": str}"""
+    """תאריך -> {"amount", "cash", "credit", "note"}. amount = מזומן + אשראי.
+    בשורות ישנות (מלפני הפיצול) יש רק amount, ו-cash/credit הם None."""
     out = {}
     for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE):
         if len(r) < 2 or not r[0]:
             continue
-        try:
-            out[r[0]] = {"amount": float(r[1]), "note": r[2] if len(r) > 2 else ""}
-        except ValueError:
+        amount = _num(r[1])
+        if amount is None:
             continue
+        cash = _num(r[4]) if len(r) > 4 else None
+        credit = _num(r[5]) if len(r) > 5 else None
+        legacy = cash is None and credit is None
+        out[r[0]] = {"amount": amount, "note": r[2] if len(r) > 2 else "",
+                     # שורה מלפני הפיצול: כל הסכום נחשב מזומן עד שמחלקים אותו
+                     "cash": amount if legacy else cash, "credit": credit, "legacy": legacy}
     return out
 
 
-def save_daily_total(day, amount, note):
-    """שומר/מעדכן/מוחק (amount=None) את הסכום של יום אחד."""
+def save_daily_total(day, cash, credit, note, delete=False):
+    """שומר/מעדכן את הסכום של יום אחד (מזומן + אשראי), או מוחק אותו."""
     rows = [r for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE, force=True)
             if r and r[0] != day]
-    if amount is not None:
-        rows.append([day, amount, note, local_now().isoformat(timespec="seconds")])
+    if not delete:
+        rows.append([day, (cash or 0) + (credit or 0), note, local_now().isoformat(timespec="seconds"),
+                     "" if cash is None else cash, "" if credit is None else credit])
     rows.sort(key=lambda r: r[0])
     if PRICES_SHEET_ID:
         ensure_tab(DAILY_TAB)
@@ -1539,16 +1553,19 @@ def daily_page():
         except ValueError:
             flash("תאריך לא תקין.")
             return redirect(url_for("daily_page"))
-        raw = request.form.get("amount", "").strip().replace(",", "").replace("₪", "")
         note = request.form.get("note", "").strip()
+        clean = lambda k: request.form.get(k, "").strip().replace(",", "").replace("₪", "")
+        raw_cash, raw_credit = clean("cash"), clean("credit")
         if request.form.get("delete"):
-            save_daily_total(day, None, "")
+            save_daily_total(day, None, None, "", delete=True)
             flash("הסכום של היום נמחק.")
-        elif not raw:
-            flash("הקלידו סכום.")
+        elif not raw_cash and not raw_credit:
+            flash("הקלידו סכום במזומן, באשראי או בשניהם.")
         else:
             try:
-                save_daily_total(day, float(raw), note)
+                cash = float(raw_cash) if raw_cash else None
+                credit = float(raw_credit) if raw_credit else None
+                save_daily_total(day, cash, credit, note)
                 flash("הסכום נשמר.")
             except ValueError:
                 flash("הסכום לא תקין. הקלידו מספר, למשל 1250.")
@@ -1572,6 +1589,8 @@ def daily_page():
     # פירוט חודשי: כל יום שיש בו תורים או סכום שנרשם
     month_days = sorted({d for d in list(cal) + list(actual) if d.startswith(month)}, reverse=True)
     m_rows, m_cal, m_act, m_act_cal = [], 0.0, 0.0, 0.0
+    m_cash = sum((actual[d]["cash"] or 0) for d in actual if d.startswith(month))
+    m_credit = sum((actual[d]["credit"] or 0) for d in actual if d.startswith(month))
     for d in month_days:
         c = cal.get(d, {"amount": 0.0, "count": 0})
         a = actual.get(d)
@@ -1579,6 +1598,7 @@ def daily_page():
         m_rows.append({"date": d, "label": f"{HEB_DAYS[dd.weekday()]} {dd.strftime('%d/%m')}",
                        "cal": c["amount"], "count": c["count"],
                        "actual": a["amount"] if a else None, "note": a["note"] if a else "",
+                       "cash": a["cash"] if a else None, "credit": a["credit"] if a else None,
                        "diff": _diff(a["amount"] if a else None, c["amount"])})
         m_cal += c["amount"]
         if a:
@@ -1597,6 +1617,8 @@ def daily_page():
             continue
         y_rows.append({"month": key, "label": HEB_MONTHS[m - 1], "cal": c_sum,
                        "actual": a_sum if days_with_actual else None, "days": len(days_with_actual),
+                       "cash": sum((actual[d]["cash"] or 0) for d in days_with_actual) if days_with_actual else None,
+                       "credit": sum((actual[d]["credit"] or 0) for d in days_with_actual) if days_with_actual else None,
                        "diff": (a_sum - a_cal) if days_with_actual else None})
         y_cal += c_sum
         y_act += a_sum
@@ -1611,8 +1633,9 @@ def daily_page():
         cal_day=cal_day, entry=entry, day_diff=_diff(entry["amount"] if entry else None, cal_day["amount"]),
         month=month, month_label=f"{HEB_MONTHS[int(month[5:]) - 1]} {month[:4]}",
         prev_month=prev_m, next_month=next_m,
-        m_rows=m_rows, m_cal=m_cal, m_act=m_act, m_diff=(m_act - m_act_cal) if any(r["actual"] is not None for r in m_rows) else None,
-        year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act, y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
+        m_rows=m_rows, m_cal=m_cal, m_act=m_act, m_cash=m_cash, m_credit=m_credit, m_diff=(m_act - m_act_cal) if any(r["actual"] is not None for r in m_rows) else None,
+        year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act,
+        y_cash=sum(r["cash"] or 0 for r in y_rows), y_credit=sum(r["credit"] or 0 for r in y_rows), y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
     )
 
 
