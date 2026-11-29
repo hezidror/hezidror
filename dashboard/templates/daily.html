@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}סגירת יום - חזי מספרה{% endblock %}
+{% macro money(v) -%}<bdi dir="ltr">{{ "{:,.0f}".format(v) }}₪</bdi>{%- endmacro %}
+{% macro diff(v) -%}
+{%- if v is none -%}<span class="muted">—</span>
+{%- elif v|round(0) == 0 -%}<span class="d0">0₪</span>
+{%- elif v > 0 -%}<bdi dir="ltr" class="dpos">+{{ "{:,.0f}".format(v) }}₪</bdi>
+{%- else -%}<bdi dir="ltr" class="dneg">−{{ "{:,.0f}".format(-v) }}₪</bdi>
+{%- endif -%}
+{%- endmacro %}
+{% block head %}
+<style>
+  .wrap { max-width: 760px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 18px; }
+  .wrap h2 { font-family: var(--font-head); margin: 0; font-size: 20px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .bar input[type=date] { flex: 1 1 150px; min-width: 0; padding: 10px 12px; border-radius: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat { background: var(--surface); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .stat small { color: var(--muted); font-size: 13px; }
+  .stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
+  .form { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+  .form label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .form label span { color: var(--muted); font-size: 13px; }
+  .form input { padding: 12px; border-radius: 10px; font-size: 18px; width: 100%; }
+  .form input#amount { font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tbl { overflow-x: auto; }
+  table { font-variant-numeric: tabular-nums; }
+  td.num, th.num { text-align: left; white-space: nowrap; }
+  tr.sel td { background: var(--chip); }
+  tfoot td { font-weight: 800; border-top: 2px solid var(--line); }
+  .dpos { color: var(--ok); font-weight: 700; }
+  .dneg { color: var(--danger); font-weight: 700; }
+  .d0 { color: var(--muted); }
+  .note-cell { color: var(--muted); font-size: 13px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  a.daylink { color: var(--ink); text-decoration: none; }
+  a.daylink:hover { color: var(--accent); }
+  @media (max-width: 520px) { .stats { grid-template-columns: 1fr 1fr; } .stats .stat:last-child { grid-column: span 2; } .form { grid-template-columns: 1fr; } .hide-sm { display: none; } }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1>סגירת יום</h1>
+  <nav>
+    <a href="{{ url_for('app_home') }}">אפליקציה</a>
+    <a href="{{ url_for('dashboard') }}">הכנסות</a>
+  </nav>
+</header>
+<div class="wrap">
+  {% with messages = get_flashed_messages() %}{% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
+
+  <section class="card" style="margin:0;display:flex;flex-direction:column;gap:14px">
+    <form class="bar" method="get">
+      <input type="date" name="date" id="pick" value="{{ day }}" aria-label="תאריך" onchange="this.form.submit()">
+      {% if not is_today %}<a class="btn-ghost" href="{{ url_for('daily_page') }}">היום</a>{% endif %}
+    </form>
+    <h2>{{ day_label }}</h2>
+
+    <div class="stats">
+      <div class="stat"><small>לפי היומן</small><b>{{ money(cal_day.amount) }}</b><small>{{ cal_day.count }} תורים</small></div>
+      <div class="stat"><small>נכנס בפועל</small><b>{% if entry %}{{ money(entry.amount) }}{% else %}<span class="muted">—</span>{% endif %}</b><small>{{ 'נרשם' if entry else 'עוד לא נרשם' }}</small></div>
+      <div class="stat"><small>הפרש</small><b>{{ diff(day_diff) }}</b><small>בפועל פחות יומן</small></div>
+    </div>
+
+    {% if is_future %}
+    <p class="muted" style="margin:0">זה יום עתידי. את הסכום רושמים בסוף היום.</p>
+    {% else %}
+    <form method="post" style="display:flex;flex-direction:column;gap:10px">
+      <input type="hidden" name="day" value="{{ day }}">
+      <input type="hidden" name="month" value="{{ month }}">
+      <div class="form">
+        <label><span>סכום שנכנס היום (₪)</span>
+          <input id="amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="{{ cal_day.amount|round|int }}"
+                 value="{{ (entry.amount|int if entry.amount == entry.amount|int else entry.amount) if entry else '' }}"></label>
+        <label><span>הערה (רשות)</span>
+          <input name="note" maxlength="200" autocomplete="off" placeholder="למשל: כולל מוצרים 200₪, טיפ, מזומן/אשראי" value="{{ entry.note if entry else '' }}"></label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn-gold">שמירת סגירת יום</button>
+        {% if entry %}<button type="submit" name="delete" value="1" class="btn-ghost">מחיקת הסכום</button>{% endif %}
+      </div>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card" style="margin:0;display:flex;flex-direction:column;gap:12px">
+    <div class="bar" style="justify-content:space-between">
+      <a class="btn-ghost" href="{{ url_for('daily_page', date=day, month=prev_month) }}">→ חודש קודם</a>
+      <h2>{{ month_label }}</h2>
+      <a class="btn-ghost" href="{{ url_for('daily_page', date=day, month=next_month) }}">חודש הבא ←</a>
+    </div>
+    {% if m_rows %}
+    <div class="tbl">
+      <table>
+        <thead><tr><th>יום</th><th class="num">לפי היומן</th><th class="num">בפועל</th><th class="num">הפרש</th><th class="hide-sm">הערה</th></tr></thead>
+        <tbody>
+          {% for r in m_rows %}
+          <tr class="{{ 'sel' if r.date == day else '' }}">
+            <td><a class="daylink" href="{{ url_for('daily_page', date=r.date, month=month) }}">{{ r.label }}</a></td>
+            <td class="num">{{ money(r.cal) }}</td>
+            <td class="num">{% if r.actual is not none %}{{ money(r.actual) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="num">{{ diff(r.diff) }}</td>
+            <td class="hide-sm note-cell" title="{{ r.note }}">{{ r.note }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(m_cal) }}</td><td class="num">{{ money(m_act) }}</td><td class="num">{{ diff(m_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
+      </table>
+    </div>
+    <p class="muted" style="margin:0;font-size:13px">ההפרש מחושב רק לימים שבהם נרשם סכום בפועל. לחיצה על יום פותחת אותו לעריכה.</p>
+    {% else %}
+    <p class="muted" style="margin:0">אין תורים או סכומים בחודש הזה.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" style="margin:0;display:flex;flex-direction:column;gap:12px">
+    <h2>סיכום שנתי {{ year }}</h2>
+    {% if y_rows %}
+    <div class="tbl">
+      <table>
+        <thead><tr><th>חודש</th><th class="num">לפי היומן</th><th class="num">בפועל</th><th class="num">הפרש</th><th class="num hide-sm">ימים שנרשמו</th></tr></thead>
+        <tbody>
+          {% for r in y_rows %}
+          <tr class="{{ 'sel' if r.month == month else '' }}">
+            <td><a class="daylink" href="{{ url_for('daily_page', date=day, month=r.month) }}">{{ r.label }}</a></td>
+            <td class="num">{{ money(r.cal) }}</td>
+            <td class="num">{% if r.actual is not none %}{{ money(r.actual) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="num">{{ diff(r.diff) }}</td>
+            <td class="num hide-sm">{{ r.days }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y_cal) }}</td><td class="num">{{ money(y_act) }}</td><td class="num">{{ diff(y_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted" style="margin:0">אין נתונים לשנה הזו.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -55,6 +55,9 @@ CHECKINS_TAB = "Checkins"
 CLIENTS_SHEET_DATA_RANGE = "Clients!A2:D5000"
 CHECKINS_SHEET_DATA_RANGE = "Checkins!A2:D20000"
 NOSHOWS_TAB = "NoShows"
+# סגירת יום: הסכום שנכנס בפועל בכל יום, לעומת מה שיוצא לפי היומן.
+DAILY_TAB = "DailyTotals"
+DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:D5000"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -63,6 +66,7 @@ TAB_HEADERS = {
     CHECKINS_TAB: ["Time", "Phone", "Name", "IsNew"],
     BROADCASTS_TAB: ["Time", "Mode", "Status", "Message"],
     NOSHOWS_TAB: ["EventId", "Client", "Date", "MarkedAt"],
+    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -179,6 +183,7 @@ _clients_rows_cache = {"rows": None, "fetched_at": None}
 _checkins_rows_cache = {"rows": None, "fetched_at": None}
 _broadcasts_rows_cache = {"rows": None, "fetched_at": None}
 _noshows_rows_cache = {"rows": None, "fetched_at": None}
+_daily_rows_cache = {"rows": None, "fetched_at": None}
 _ensured_tabs = set()
 CACHE_TTL_SECONDS = 300
 
@@ -1453,6 +1458,162 @@ def contact_redirect():
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "public, max-age=3600"
     return resp
+
+
+HEB_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט",
+              "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
+
+
+def calendar_by_day():
+    """תאריך מקומי -> {"amount", "count"}: ההכנסה לפי היומן (מחירון + מחירים
+    שעודכנו בכרטסת, בלי תורים שסומנו "לא הגיע"), רק לתורים שכבר התקיימו."""
+    events = get_cached_events()
+    prices = {normalize_treatment_name(n): p for n, p in load_prices().items()}
+    color_id_to_treatment = {cid: n for n, cid in load_price_colors().items()}
+    overrides = load_price_overrides()
+    used = set()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    days = defaultdict(lambda: {"amount": 0.0, "count": 0})
+    for ev in events:
+        if ev.get("eventType") == "birthday":
+            continue
+        parsed = parse_event(ev, color_id_to_treatment)
+        if not parsed or parsed[2] > now:
+            continue
+        customer, treatment, dt = parsed
+        day = dt.astimezone(LOCAL_TZ).strftime("%Y-%m-%d")
+        key = (customer, day)
+        if key in overrides:
+            price = 0 if key in used else overrides[key]
+            used.add(key)
+        else:
+            price = prices.get(treatment) or 0
+        days[day]["amount"] += price
+        days[day]["count"] += 1
+    return days
+
+
+def load_daily_totals():
+    """תאריך -> {"amount": float, "note": str}"""
+    out = {}
+    for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE):
+        if len(r) < 2 or not r[0]:
+            continue
+        try:
+            out[r[0]] = {"amount": float(r[1]), "note": r[2] if len(r) > 2 else ""}
+        except ValueError:
+            continue
+    return out
+
+
+def save_daily_total(day, amount, note):
+    """שומר/מעדכן/מוחק (amount=None) את הסכום של יום אחד."""
+    rows = [r for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE, force=True)
+            if r and r[0] != day]
+    if amount is not None:
+        rows.append([day, amount, note, local_now().isoformat(timespec="seconds")])
+    rows.sort(key=lambda r: r[0])
+    if PRICES_SHEET_ID:
+        ensure_tab(DAILY_TAB)
+        svc = get_sheets_service().spreadsheets().values()
+        svc.clear(spreadsheetId=PRICES_SHEET_ID, range=DAILY_SHEET_DATA_RANGE).execute()
+        if rows:
+            svc.update(spreadsheetId=PRICES_SHEET_ID, range=f"{DAILY_TAB}!A2",
+                       valueInputOption="RAW", body={"values": rows}).execute()
+    _daily_rows_cache["rows"] = [[str(v) for v in r] for r in rows]
+    _daily_rows_cache["fetched_at"] = datetime.datetime.utcnow()
+
+
+def _diff(actual, cal):
+    return None if actual is None else actual - cal
+
+
+@app.route("/app/daily", methods=["GET", "POST"])
+@login_required
+def daily_page():
+    today = local_now().date()
+    if request.method == "POST":
+        day = request.form.get("day", "")
+        try:
+            datetime.date.fromisoformat(day)
+        except ValueError:
+            flash("תאריך לא תקין.")
+            return redirect(url_for("daily_page"))
+        raw = request.form.get("amount", "").strip().replace(",", "").replace("₪", "")
+        note = request.form.get("note", "").strip()
+        if request.form.get("delete"):
+            save_daily_total(day, None, "")
+            flash("הסכום של היום נמחק.")
+        elif not raw:
+            flash("הקלידו סכום.")
+        else:
+            try:
+                save_daily_total(day, float(raw), note)
+                flash("הסכום נשמר.")
+            except ValueError:
+                flash("הסכום לא תקין. הקלידו מספר, למשל 1250.")
+        return redirect(url_for("daily_page", date=day, month=request.form.get("month") or day[:7]))
+
+    try:
+        day = datetime.date.fromisoformat(request.args.get("date", "")) if request.args.get("date") else today
+    except ValueError:
+        day = today
+    month = request.args.get("month") or day.strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        month = day.strftime("%Y-%m")
+    year = month[:4]
+
+    cal = calendar_by_day()
+    actual = load_daily_totals()
+    day_key = day.strftime("%Y-%m-%d")
+    entry = actual.get(day_key)
+    cal_day = cal.get(day_key, {"amount": 0.0, "count": 0})
+
+    # פירוט חודשי: כל יום שיש בו תורים או סכום שנרשם
+    month_days = sorted({d for d in list(cal) + list(actual) if d.startswith(month)}, reverse=True)
+    m_rows, m_cal, m_act, m_act_cal = [], 0.0, 0.0, 0.0
+    for d in month_days:
+        c = cal.get(d, {"amount": 0.0, "count": 0})
+        a = actual.get(d)
+        dd = datetime.date.fromisoformat(d)
+        m_rows.append({"date": d, "label": f"{HEB_DAYS[dd.weekday()]} {dd.strftime('%d/%m')}",
+                       "cal": c["amount"], "count": c["count"],
+                       "actual": a["amount"] if a else None, "note": a["note"] if a else "",
+                       "diff": _diff(a["amount"] if a else None, c["amount"])})
+        m_cal += c["amount"]
+        if a:
+            m_act += a["amount"]
+            m_act_cal += c["amount"]
+
+    # סיכום שנתי לפי חודשים
+    y_rows, y_cal, y_act, y_act_cal = [], 0.0, 0.0, 0.0
+    for m in range(1, 13):
+        key = f"{year}-{m:02d}"
+        c_sum = sum(v["amount"] for d, v in cal.items() if d.startswith(key))
+        days_with_actual = [d for d in actual if d.startswith(key)]
+        a_sum = sum(actual[d]["amount"] for d in days_with_actual)
+        a_cal = sum(cal.get(d, {"amount": 0.0})["amount"] for d in days_with_actual)
+        if not c_sum and not days_with_actual:
+            continue
+        y_rows.append({"month": key, "label": HEB_MONTHS[m - 1], "cal": c_sum,
+                       "actual": a_sum if days_with_actual else None, "days": len(days_with_actual),
+                       "diff": (a_sum - a_cal) if days_with_actual else None})
+        y_cal += c_sum
+        y_act += a_sum
+        y_act_cal += a_cal
+
+    prev_m = (datetime.date.fromisoformat(month + "-01") - datetime.timedelta(days=1)).strftime("%Y-%m")
+    next_m = (datetime.date.fromisoformat(month + "-01") + datetime.timedelta(days=32)).strftime("%Y-%m")
+    return render_template(
+        "daily.html",
+        day=day_key, day_label=f"{HEB_DAYS[day.weekday()]} {day.strftime('%d/%m/%Y')}",
+        is_today=day == today, is_future=day > today,
+        cal_day=cal_day, entry=entry, day_diff=_diff(entry["amount"] if entry else None, cal_day["amount"]),
+        month=month, month_label=f"{HEB_MONTHS[int(month[5:]) - 1]} {month[:4]}",
+        prev_month=prev_m, next_month=next_m,
+        m_rows=m_rows, m_cal=m_cal, m_act=m_act, m_diff=(m_act - m_act_cal) if any(r["actual"] is not None for r in m_rows) else None,
+        year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act, y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
+    )
 
 
 @app.route("/poster")
