@@ -151,8 +151,13 @@ def month_numbers(ym, income_gross, expenses, other_income, s):
     income_tax = income_tax_year(taxable * 12, s) / 12 if taxable > 0 else 0.0
     vat_due = vat_out - vat_in
 
+    other_total = sum(o["amount"] for o in other_income)
     return {
         "ym": ym,
+        # הכנסה ללא מס נספרת כהכנסה רגילה בסיכומים - רק לא בחישובי המס (מע"מ, ב"ל, מס הכנסה)
+        "income_all_gross": income_gross + other_total,
+        "income_all_net": income_net + other_total,
+        "net_total": profit - bl_total - income_tax + other_total,
         "income_gross": income_gross, "income_net": income_net, "vat_out": vat_out,
         "exp_gross": exp_gross, "exp_net": exp_net, "vat_in": vat_in,
         "vat_due": vat_due, "profit": profit,
@@ -173,6 +178,9 @@ def year_numbers(months, s):
     tot["income_tax"] = income_tax_year(taxable, s)
     tot["income_tax_monthly_sum"] = sum(m["income_tax"] for m in months)
     tot["net_after_tax"] = tot["profit"] - tot["bl"] - tot["income_tax"]
+    tot["income_all_gross"] = tot["income_gross"] + tot["other_income"]
+    tot["income_all_net"] = tot["income_net"] + tot["other_income"]
+    tot["net_total"] = tot["net_after_tax"] + tot["other_income"]
     tot["tax_paid"] = {c: sum(m["tax_paid"][c] for m in months) for c in TAX_PAYMENT_CATEGORIES}
     by_cat = {}
     for m in months:

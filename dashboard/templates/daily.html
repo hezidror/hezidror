@@ -65,7 +65,7 @@
     <div class="stats">
       <div class="stat"><small>לפי היומן</small><b>{{ money(cal_day.amount) }}</b><small>{{ cal_day.count }} תורים</small></div>
       <div class="stat"><small>סה"כ הכנסות</small><b>{% if entry %}{{ money(entry.total) }}{% else %}<span class="muted">—</span>{% endif %}</b><small>{% if entry and not entry.legacy %}{% if entry.notax %}ללא מס {{ money(entry.notax) }} · {% endif %}מזומן {{ money(entry.cash or 0) }} · אשראי {{ money(entry.credit or 0) }}{% elif entry %}נרשם{% else %}עוד לא נרשם{% endif %}</small></div>
-      <div class="stat"><small>הפרש</small><b>{{ diff(day_diff) }}</b><small>מזומן + אשראי פחות יומן</small></div>
+      <div class="stat"><small>הפרש</small><b>{{ diff(day_diff) }}</b><small>סה"כ הכנסות פחות יומן</small></div>
     </div>
 
     {% if is_future %}
@@ -124,10 +124,10 @@
           </tr>
           {% endfor %}
         </tbody>
-        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(m_cal) }}</td><td class="num">{{ money(m_notax) }}</td><td class="num">{{ money(m_cash) }}</td><td class="num">{{ money(m_credit) }}</td><td class="num">{{ money(m_act + m_notax) }}</td><td class="num">{{ diff(m_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
+        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(m_cal) }}</td><td class="num">{{ money(m_notax) }}</td><td class="num">{{ money(m_cash) }}</td><td class="num">{{ money(m_credit) }}</td><td class="num">{{ money(m_act) }}</td><td class="num">{{ diff(m_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
       </table>
     </div>
-    <p class="muted" style="margin:0;font-size:13px">ההפרש משווה מזומן + אשראי מול היומן, רק בימים שנרשמו (הכנסה ללא מס לא נכנסת להפרש). לחיצה על יום פותחת אותו לעריכה.</p>
+    <p class="muted" style="margin:0;font-size:13px">ההפרש משווה את סה"כ ההכנסות מול היומן, רק בימים שנרשמו. הכנסה ללא מס נספרת כרגיל, ורק בחישובי המס (מסך הכספים) היא לא נכנסת. לחיצה על יום פותחת אותו לעריכה.</p>
     {% else %}
     <p class="muted" style="margin:0">אין תורים או סכומים בחודש הזה.</p>
     {% endif %}
@@ -147,13 +147,13 @@
             <td class="num">{{ opt(r.notax) }}</td>
             <td class="num">{{ opt(r.cash) }}</td>
             <td class="num">{{ opt(r.credit) }}</td>
-            <td class="num">{% if r.actual is not none or r.notax %}{{ money((r.actual or 0) + (r.notax or 0)) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="num">{{ opt(r.actual) }}</td>
             <td class="num">{{ diff(r.diff) }}</td>
             <td class="num hide-sm">{{ r.days }}</td>
           </tr>
           {% endfor %}
         </tbody>
-        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y_cal) }}</td><td class="num">{{ money(y_notax) }}</td><td class="num">{{ money(y_cash) }}</td><td class="num">{{ money(y_credit) }}</td><td class="num">{{ money(y_act + y_notax) }}</td><td class="num">{{ diff(y_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
+        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y_cal) }}</td><td class="num">{{ money(y_notax) }}</td><td class="num">{{ money(y_cash) }}</td><td class="num">{{ money(y_credit) }}</td><td class="num">{{ money(y_act) }}</td><td class="num">{{ diff(y_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
       </table>
     </div>
     {% else %}

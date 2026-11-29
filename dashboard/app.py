@@ -1646,8 +1646,9 @@ def daily_page():
 
     cal = calendar_by_day()
     all_daily = load_daily_totals()
-    # מול היומן משווים רק ימים שנרשם בהם סכום חייב במס (מזומן/אשראי)
-    actual = {d: a for d, a in all_daily.items() if a["has_tax"]}
+    # הכנסה ללא מס נספרת כהכנסה רגילה בסגירת היום (גם בהפרש מול היומן);
+    # רק בחישובי המס (מסך הכספים) היא לא נכנסת
+    actual = all_daily
     day_key = day.strftime("%Y-%m-%d")
     entry = all_daily.get(day_key)
     cal_day = cal.get(day_key, {"amount": 0.0, "count": 0})
@@ -1665,14 +1666,14 @@ def daily_page():
         nt = (all_daily.get(d) or {}).get("notax")
         m_rows.append({"date": d, "label": f"{HEB_DAYS[dd.weekday()]} {dd.strftime('%d/%m')}",
                        "notax": nt,
-                       "total": (a["amount"] if a else 0) + (nt or 0) if (a or nt) else None,
+                       "total": a["total"] if a else None,
                        "cal": c["amount"], "count": c["count"],
                        "actual": a["amount"] if a else None, "note": a["note"] if a else "",
                        "cash": a["cash"] if a else None, "credit": a["credit"] if a else None,
-                       "diff": _diff(a["amount"] if a else None, c["amount"])})
+                       "diff": _diff(a["total"] if a else None, c["amount"])})
         m_cal += c["amount"]
         if a:
-            m_act += a["amount"]
+            m_act += a["total"]
             m_act_cal += c["amount"]
 
     # סיכום שנתי לפי חודשים
@@ -1681,7 +1682,7 @@ def daily_page():
         key = f"{year}-{m:02d}"
         c_sum = sum(v["amount"] for d, v in cal.items() if d.startswith(key))
         days_with_actual = [d for d in actual if d.startswith(key)]
-        a_sum = sum(actual[d]["amount"] for d in days_with_actual)
+        a_sum = sum(actual[d]["total"] for d in days_with_actual)
         a_cal = sum(cal.get(d, {"amount": 0.0})["amount"] for d in days_with_actual)
         if not c_sum and not days_with_actual and not any(d2.startswith(key) for d2 in all_daily):
             continue
@@ -1703,7 +1704,7 @@ def daily_page():
         notax_by_day={d: a["notax"] for d, a in all_daily.items() if a["notax"]},
         is_today=day == today, is_future=day > today,
         cal_day=cal_day, entry=entry,
-        day_diff=_diff(entry["amount"] if entry and entry["has_tax"] else None, cal_day["amount"]),
+        day_diff=_diff(entry["total"] if entry else None, cal_day["amount"]),
         month=month, month_label=f"{HEB_MONTHS[int(month[5:]) - 1]} {month[:4]}",
         prev_month=prev_m, next_month=next_m,
         m_rows=m_rows, m_cal=m_cal, m_act=m_act, m_cash=m_cash, m_credit=m_credit, m_notax=m_notax, m_diff=(m_act - m_act_cal) if any(r["actual"] is not None for r in m_rows) else None,
@@ -1829,7 +1830,7 @@ def finance_page():
     variable = sorted([e for e in expenses if e["kind"] != "fixed" and e["date"].startswith(ym)],
                       key=lambda e: e["date"], reverse=True)
     other_m = sorted([o for o in other if o["date"].startswith(ym)], key=lambda o: o["date"], reverse=True)
-    max_bar = max([max(m["income_net"], m["exp_net"]) for m in months] + [1])
+    max_bar = max([max(m["income_all_net"], m["exp_net"]) for m in months] + [1])
     return render_template(
         "finance.html", ym=ym, month_label=f"{HEB_MONTHS[first.month - 1]} {year}", year=year,
         prev_month=prev_m, next_month=next_m, today=today.strftime("%Y-%m-%d"),

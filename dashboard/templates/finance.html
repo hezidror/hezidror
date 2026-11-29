@@ -83,11 +83,11 @@
   </div>
 
   <div class="cards">
-    <div class="c"><small>הכנסות (כולל מע"מ)</small><b>{{ money(m.income_gross) }}</b><small>נטו {{ money(m.income_net) }}</small></div>
+    <div class="c"><small>הכנסות (כולל מע"מ)</small><b>{{ money(m.income_all_gross) }}</b><small>{% if m.other_income %}מתוכן ללא מס {{ money(m.other_income) }}{% else %}נטו {{ money(m.income_net) }}{% endif %}</small></div>
     <div class="c"><small>הוצאות (כולל מע"מ)</small><b>{{ money(m.exp_gross) }}</b><small>נטו {{ money(m.exp_net) }}</small></div>
     <div class="c"><small>מע"מ לתשלום</small><b>{{ money(m.vat_due) }}</b><small>עסקאות פחות תשומות</small></div>
     <div class="c"><small>ביטוח לאומי + מס הכנסה</small><b>{{ money(m.bl + m.income_tax) }}</b><small>ב"ל {{ money(m.bl) }} · מס {{ money(m.income_tax) }}</small></div>
-    <div class="c hl"><small>נשאר נקי (הערכה)</small><b>{{ money(m.net_after_tax) }}</b><small>רווח {{ money(m.profit) }}</small></div>
+    <div class="c hl"><small>נשאר נקי (הערכה)</small><b>{{ money(m.net_total) }}</b><small>רווח {{ money(m.profit) }}</small></div>
   </div>
 
   <!-- חישוב המס לחודש -->
@@ -106,7 +106,9 @@
         <tr><td>ביטוח לאומי ובריאות</td><td class="num">{{ money(-m.bl) }}</td></tr>
         <tr class="sub"><td>· הכנסה חייבת למס הכנסה (רווח פחות {{ s.bl_deductible_share|round|int }}% מדמי הביטוח הלאומי)</td><td class="num">{{ money(m.taxable) }}</td></tr>
         <tr><td>מס הכנסה (הערכה, אחרי {{ s.credit_points }} נקודות זיכוי)</td><td class="num">{{ money(-m.income_tax) }}</td></tr>
-        <tr class="total"><td>נשאר נקי</td><td class="num">{{ money(m.net_after_tax) }}</td></tr>
+        <tr class="key"><td>נשאר אחרי מס</td><td class="num">{{ money(m.net_after_tax) }}</td></tr>
+        <tr><td>ועוד הכנסות ללא מס (לא חייבות במס)</td><td class="num">{{ money(m.other_income) }}</td></tr>
+        <tr class="total"><td>נשאר נקי</td><td class="num">{{ money(m.net_total) }}</td></tr>
       </tbody>
     </table></div>
     <div class="tbl"><table>
@@ -239,13 +241,13 @@
   <!-- הכנסות מול הוצאות -->
   <section class="sec" id="vs">
     <div class="bar"><h2>הכנסות מול הוצאות · {{ year }}</h2>
-      <div class="legend"><span><i style="background:var(--gold-grad)"></i>הכנסות נטו</span><span><i style="background:#c46a5a"></i>הוצאות נטו</span></div></div>
+      <div class="legend"><span><i style="background:var(--gold-grad)"></i>הכנסות (נטו + ללא מס)</span><span><i style="background:#c46a5a"></i>הוצאות נטו</span></div></div>
     <div class="bars">
-      {% for r in months if r.income_net or r.exp_net %}
+      {% for r in months if r.income_all_net or r.exp_net %}
       <a class="br" href="{{ url_for('finance_page', month=r.ym) }}" style="color:inherit;text-decoration:none{% if r.ym == ym %};font-weight:800{% endif %}">
         <span>{{ r.label }}</span>
         <span class="lanes">
-          <span class="lane in" style="width:{{ (r.income_net / max_bar * 100)|round(1) }}%"></span>
+          <span class="lane in" style="width:{{ (r.income_all_net / max_bar * 100)|round(1) }}%"></span>
           <span class="lane out" style="width:{{ (r.exp_net / max_bar * 100)|round(1) }}%"></span>
         </span>
         <span>{{ signed(r.profit) }}</span>
@@ -258,14 +260,14 @@
   <section class="sec" id="year">
     <h2>סיכום שנתי {{ year }}</h2>
     <div class="tbl"><table>
-      <thead><tr><th>חודש</th><th class="num">הכנסות נטו</th><th class="num">הוצאות נטו</th><th class="num">רווח</th><th class="num">מע"מ לתשלום</th><th class="num">ב"ל</th><th class="num">מס הכנסה</th><th class="num">נקי</th></tr></thead>
-      <tbody>{% for r in months if r.income_gross or r.exp_gross %}
+      <thead><tr><th>חודש</th><th class="num">הכנסות</th><th class="num">הוצאות נטו</th><th class="num">רווח</th><th class="num">מע"מ לתשלום</th><th class="num">ב"ל</th><th class="num">מס הכנסה</th><th class="num">נקי</th></tr></thead>
+      <tbody>{% for r in months if r.income_all_gross or r.exp_gross %}
         <tr{% if r.ym == ym %} style="background:var(--chip)"{% endif %}><td><a href="{{ url_for('finance_page', month=r.ym) }}" style="color:inherit">{{ r.label }}</a></td>
-          <td class="num">{{ money(r.income_net) }}</td><td class="num">{{ money(r.exp_net) }}</td><td class="num">{{ signed(r.profit) }}</td>
-          <td class="num">{{ money(r.vat_due) }}</td><td class="num">{{ money(r.bl) }}</td><td class="num">{{ money(r.income_tax) }}</td><td class="num">{{ money(r.net_after_tax) }}</td></tr>
+          <td class="num">{{ money(r.income_all_net) }}</td><td class="num">{{ money(r.exp_net) }}</td><td class="num">{{ signed(r.profit) }}</td>
+          <td class="num">{{ money(r.vat_due) }}</td><td class="num">{{ money(r.bl) }}</td><td class="num">{{ money(r.income_tax) }}</td><td class="num">{{ money(r.net_total) }}</td></tr>
       {% endfor %}</tbody>
-      <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y.income_net) }}</td><td class="num">{{ money(y.exp_net) }}</td><td class="num">{{ signed(y.profit) }}</td>
-        <td class="num">{{ money(y.vat_due) }}</td><td class="num">{{ money(y.bl) }}</td><td class="num">{{ money(y.income_tax) }}</td><td class="num">{{ money(y.net_after_tax) }}</td></tr></tfoot>
+      <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y.income_all_net) }}</td><td class="num">{{ money(y.exp_net) }}</td><td class="num">{{ signed(y.profit) }}</td>
+        <td class="num">{{ money(y.vat_due) }}</td><td class="num">{{ money(y.bl) }}</td><td class="num">{{ money(y.income_tax) }}</td><td class="num">{{ money(y.net_total) }}</td></tr></tfoot>
     </table></div>
     <p class="note">הכנסות ברוטו בשנה: {{ money(y.income_gross) }} · הכנסות ללא מס: {{ money(y.other_income) }} · מס הכנסה בשורת הסה"כ מחושב על הרווח של כל השנה (סכום ההערכות החודשיות: {{ money(y.income_tax_monthly_sum) }}).</p>
   </section>
