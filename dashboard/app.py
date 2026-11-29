@@ -216,6 +216,47 @@ def login_required(view):
     return wrapped
 
 
+# ---- שמירה על הזיכרון (Render החינמי: 512MB) ----
+# אחרי כל בקשה בודקים כמה זיכרון התהליך תופס. קפיצה גדולה נרשמת בלוג עם הדף
+# שגרם לה. כשמתקרבים לגבול, ה-worker של gunicorn יוצא בצורה מסודרת אחרי שהתשובה
+# נשלחה, ו-gunicorn מעלה worker חדש תוך שניות - במקום ש-Render יפיל את כל השרת
+# (דף שגיאה 503 לחצי דקה).
+MEM_RESTART_MB = int(os.environ.get("MEM_RESTART_MB", "380") or 0)
+MEM_LOG_JUMP_MB = int(os.environ.get("MEM_LOG_JUMP_MB", "15") or 15)
+_mem_state = {"last": 0, "requests": 0, "exiting": False}
+
+
+def rss_mb():
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return 0
+
+
+@app.after_request
+def _watch_memory(response):
+    rss = rss_mb()
+    if not rss:
+        return response
+    st = _mem_state
+    st["requests"] += 1
+    jumped = rss - st["last"] >= MEM_LOG_JUMP_MB
+    if jumped or st["requests"] % 200 == 0:
+        print(f"[mem] {rss}MB after {request.method} {request.path} "
+              f"(+{rss - st['last']}MB, request #{st['requests']})", flush=True)
+    st["last"] = rss
+    if MEM_RESTART_MB and rss >= MEM_RESTART_MB and not st["exiting"]:
+        st["exiting"] = True
+        print(f"[mem] {rss}MB >= {MEM_RESTART_MB}MB - restarting the worker after this response", flush=True)
+        import signal
+        os.kill(os.getpid(), signal.SIGTERM)  # gunicorn: יציאה מסודרת של ה-worker אחרי הבקשה הנוכחית
+    return response
+
+
 _credentials = None
 _calendar_service = None
 _sheets_service = None
