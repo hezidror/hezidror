@@ -237,6 +237,16 @@ def rss_mb():
     return 0
 
 
+_QUIET_PATHS = ("/api/latest-checkin", "/static/", "/sw.js", "/manifest.webmanifest")
+
+
+@app.before_request
+def _log_request_start():
+    # אם השרת נופל באמצע בקשה, השורה האחרונה בלוג תראה איזו בקשה זו הייתה
+    if not request.path.startswith(_QUIET_PATHS):
+        print(f"[mem] {rss_mb()}MB before {request.method} {request.path}", flush=True)
+
+
 @app.after_request
 def _watch_memory(response):
     rss = rss_mb()
@@ -499,6 +509,7 @@ def fetch_events():
         ).execute()
         events.extend(resp.get("items", []))
         page_token = resp.get("nextPageToken")
+        print(f"[mem] calendar page: {len(events)} events so far, {rss_mb()}MB", flush=True)
         if not page_token:
             break
     return events
@@ -517,8 +528,12 @@ def get_cached_events(force=False, include_no_shows=False):
         or (now - _events_cache["fetched_at"]).total_seconds() > CACHE_TTL_SECONDS
     )
     if force or stale:
+        before = rss_mb()
+        _events_cache["events"] = None  # משחררים את הרשימה הישנה לפני טעינה חדשה
         _events_cache["events"] = fetch_events()
         _events_cache["fetched_at"] = now
+        print(f"[mem] calendar loaded: {len(_events_cache['events'])} events, "
+              f"{before}MB -> {rss_mb()}MB", flush=True)
     if include_no_shows:
         return _events_cache["events"]
     no_shows = load_no_show_ids()
