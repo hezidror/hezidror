@@ -6,12 +6,14 @@ import hmac
 import datetime
 import urllib.parse
 import urllib.request
+import uuid
 from collections import defaultdict
 from functools import wraps
 from zoneinfo import ZoneInfo
 
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify, flash, Response
 from dotenv import load_dotenv
+import finance as fin
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
@@ -58,6 +60,13 @@ NOSHOWS_TAB = "NoShows"
 # סגירת יום: הסכום שנכנס בפועל בכל יום, לעומת מה שיוצא לפי היומן.
 DAILY_TAB = "DailyTotals"
 DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:F5000"
+# כספים: הוצאות (קבועות/משתנות), הכנסות ללא מס, והגדרות מס.
+EXPENSES_TAB = "Expenses"
+EXPENSES_SHEET_DATA_RANGE = "Expenses!A2:J5000"
+OTHER_INCOME_TAB = "OtherIncome"
+OTHER_INCOME_SHEET_DATA_RANGE = "OtherIncome!A2:E5000"
+TAX_SETTINGS_TAB = "TaxSettings"
+TAX_SETTINGS_SHEET_DATA_RANGE = "TaxSettings!A2:B200"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -67,6 +76,9 @@ TAB_HEADERS = {
     BROADCASTS_TAB: ["Time", "Mode", "Status", "Message"],
     NOSHOWS_TAB: ["EventId", "Client", "Date", "MarkedAt"],
     DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt", "Cash", "Credit"],
+    EXPENSES_TAB: ["Id", "Kind", "Date", "Start", "End", "Description", "Category", "Amount", "Vat", "Note"],
+    OTHER_INCOME_TAB: ["Id", "Date", "Category", "Amount", "Note"],
+    TAX_SETTINGS_TAB: ["Key", "Value"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -184,6 +196,9 @@ _checkins_rows_cache = {"rows": None, "fetched_at": None}
 _broadcasts_rows_cache = {"rows": None, "fetched_at": None}
 _noshows_rows_cache = {"rows": None, "fetched_at": None}
 _daily_rows_cache = {"rows": None, "fetched_at": None}
+_expenses_rows_cache = {"rows": None, "fetched_at": None}
+_other_income_rows_cache = {"rows": None, "fetched_at": None}
+_tax_settings_rows_cache = {"rows": None, "fetched_at": None}
 _ensured_tabs = set()
 CACHE_TTL_SECONDS = 300
 
@@ -1637,6 +1652,211 @@ def daily_page():
         year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act,
         y_cash=sum(r["cash"] or 0 for r in y_rows), y_credit=sum(r["credit"] or 0 for r in y_rows), y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
     )
+
+
+# ---------------------------------------------------------------------------
+# כספים: הכנסות חייבות/לא חייבות במס, הוצאות, מע"מ, ביטוח לאומי ומס הכנסה
+# ---------------------------------------------------------------------------
+
+def _rewrite_tab(cache, title, data_range, rows):
+    """דריסה מלאה של לשונית (בשביל מחיקה/עדכון של שורה)."""
+    if PRICES_SHEET_ID:
+        ensure_tab(title)
+        svc = get_sheets_service().spreadsheets().values()
+        svc.clear(spreadsheetId=PRICES_SHEET_ID, range=data_range).execute()
+        if rows:
+            svc.update(spreadsheetId=PRICES_SHEET_ID, range=f"{title}!A2",
+                       valueInputOption="RAW", body={"values": rows}).execute()
+    cache["rows"] = [[str(v) for v in r] for r in rows]
+    cache["fetched_at"] = datetime.datetime.utcnow()
+
+
+def _money(v):
+    v = str(v or "").strip().replace(",", "").replace("₪", "")
+    return float(v) if v else None
+
+
+def load_expenses():
+    out = []
+    for r in _read_tab_rows(_expenses_rows_cache, EXPENSES_TAB, EXPENSES_SHEET_DATA_RANGE):
+        r = r + [""] * (10 - len(r))
+        amount = _num(r[7])
+        if not r[0] or amount is None:
+            continue
+        out.append({"id": r[0], "kind": r[1] or "variable", "date": r[2], "start": r[3], "end": r[4],
+                    "desc": r[5], "category": r[6], "amount": amount, "vat": r[8] == "yes", "note": r[9]})
+    return out
+
+
+def load_other_income():
+    out = []
+    for r in _read_tab_rows(_other_income_rows_cache, OTHER_INCOME_TAB, OTHER_INCOME_SHEET_DATA_RANGE):
+        r = r + [""] * (5 - len(r))
+        amount = _num(r[3])
+        if not r[0] or amount is None:
+            continue
+        out.append({"id": r[0], "date": r[1], "category": r[2], "amount": amount, "note": r[4]})
+    return out
+
+
+def load_tax_settings():
+    stored = {r[0]: r[1] for r in _read_tab_rows(_tax_settings_rows_cache, TAX_SETTINGS_TAB, TAX_SETTINGS_SHEET_DATA_RANGE)
+              if len(r) > 1 and r[0]}
+    return fin.merged_settings(stored)
+
+
+def taxable_income_by_month(year):
+    """חודש -> {"gross", "recorded", "estimated", "est_days"}: הכנסה חייבת במס (ברוטו).
+    ימים עם סגירת יום - לפי הסכום שנרשם; ימים שעברו בלי סגירת יום - לפי היומן (הערכה)."""
+    cal = calendar_by_day()
+    actual = load_daily_totals()
+    today = local_now().strftime("%Y-%m-%d")
+    months = {f"{year}-{m:02d}": {"gross": 0.0, "recorded": 0.0, "estimated": 0.0, "est_days": 0, "cash": 0.0, "credit": 0.0}
+              for m in range(1, 13)}
+    for d in set(cal) | set(actual):
+        ym = d[:7]
+        if ym not in months or d > today:
+            continue
+        if d in actual:
+            a = actual[d]
+            months[ym]["recorded"] += a["amount"]
+            months[ym]["cash"] += a["cash"] or 0
+            months[ym]["credit"] += a["credit"] or 0
+        elif cal.get(d, {}).get("amount"):
+            months[ym]["estimated"] += cal[d]["amount"]
+            months[ym]["est_days"] += 1
+    for m in months.values():
+        m["gross"] = m["recorded"] + m["estimated"]
+    return months
+
+
+def finance_year(year):
+    s = load_tax_settings()
+    income = taxable_income_by_month(year)
+    expenses = load_expenses()
+    other = load_other_income()
+    months = []
+    current_ym = local_now().strftime("%Y-%m")
+    for m in range(1, 13):
+        ym = f"{year}-{m:02d}"
+        # הוצאה קבועה נספרת רק בחודשים שכבר הגיעו (לא בחודשים עתידיים של השנה)
+        exps = [e for e in expenses if (e["kind"] == "fixed" and ym <= current_ym and fin.fixed_applies(e, ym))
+                or (e["kind"] != "fixed" and e["date"].startswith(ym))]
+        oth = [o for o in other if o["date"].startswith(ym)]
+        row = fin.month_numbers(ym, income[ym]["gross"], exps, oth, s)
+        row["income_info"] = income[ym]
+        row["label"] = HEB_MONTHS[m - 1]
+        months.append(row)
+    return s, months, fin.year_numbers(months, s), expenses, other
+
+
+@app.route("/app/finance")
+@login_required
+def finance_page():
+    today = local_now().date()
+    ym = request.args.get("month") or today.strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-\d{2}", ym):
+        ym = today.strftime("%Y-%m")
+    year = ym[:4]
+    s, months, year_tot, expenses, other = finance_year(year)
+    month = next(m for m in months if m["ym"] == ym)
+    first = datetime.date.fromisoformat(ym + "-01")
+    prev_m = (first - datetime.timedelta(days=1)).strftime("%Y-%m")
+    next_m = (first + datetime.timedelta(days=32)).strftime("%Y-%m")
+    fixed = sorted([e for e in expenses if e["kind"] == "fixed"], key=lambda e: (e["category"], e["desc"]))
+    variable = sorted([e for e in expenses if e["kind"] != "fixed" and e["date"].startswith(ym)],
+                      key=lambda e: e["date"], reverse=True)
+    other_m = sorted([o for o in other if o["date"].startswith(ym)], key=lambda o: o["date"], reverse=True)
+    max_bar = max([max(m["income_net"], m["exp_net"]) for m in months] + [1])
+    return render_template(
+        "finance.html", ym=ym, month_label=f"{HEB_MONTHS[first.month - 1]} {year}", year=year,
+        prev_month=prev_m, next_month=next_m, today=today.strftime("%Y-%m-%d"),
+        s=s, m=month, months=months, y=year_tot, max_bar=max_bar,
+        fixed=fixed, variable=variable, other_m=other_m,
+        fixed_month_total=sum(e["amount"] for e in fixed if fin.fixed_applies(e, ym)),
+        categories=fin.EXPENSE_CATEGORIES, tax_categories=fin.TAX_PAYMENT_CATEGORIES,
+        other_categories=fin.OTHER_INCOME_CATEGORIES, setting_labels=fin.SETTING_LABELS,
+        defaults=fin.DEFAULT_SETTINGS,
+    )
+
+
+@app.route("/app/finance/save", methods=["POST"])
+@login_required
+def finance_save():
+    f = request.form
+    action = f.get("action", "")
+    back = f.get("month") or local_now().strftime("%Y-%m")
+    try:
+        if action == "add_expense":
+            kind = "fixed" if f.get("kind") == "fixed" else "variable"
+            amount = _money(f.get("amount"))
+            desc = f.get("desc", "").strip()
+            category = f.get("category", "").strip() or "אחר"
+            if amount is None or amount <= 0:
+                raise ValueError("הקלידו סכום חיובי.")
+            if kind == "variable":
+                date = f.get("date", "")
+                datetime.date.fromisoformat(date)
+                start = end = ""
+            else:
+                date = ""
+                start = f.get("start", "") or back
+                end = f.get("end", "")
+                if not re.fullmatch(r"\d{4}-\d{2}", start) or (end and not re.fullmatch(r"\d{4}-\d{2}", end)):
+                    raise ValueError("חודש התחלה/סיום לא תקין.")
+            _append_row(_expenses_rows_cache, EXPENSES_TAB, [
+                uuid.uuid4().hex[:10], kind, date, start, end, desc, category, amount,
+                "yes" if f.get("vat") else "no", f.get("note", "").strip()])
+            flash("ההוצאה נוספה.")
+        elif action == "delete_expense":
+            rows = _read_tab_rows(_expenses_rows_cache, EXPENSES_TAB, EXPENSES_SHEET_DATA_RANGE, force=True)
+            _rewrite_tab(_expenses_rows_cache, EXPENSES_TAB, EXPENSES_SHEET_DATA_RANGE,
+                         [r for r in rows if r and r[0] != f.get("id")])
+            flash("ההוצאה נמחקה.")
+        elif action == "end_fixed":
+            # הוצאה קבועה שהסתיימה: מסמנים חודש אחרון במקום למחוק (כדי לא לשנות חודשים קודמים)
+            rows = _read_tab_rows(_expenses_rows_cache, EXPENSES_TAB, EXPENSES_SHEET_DATA_RANGE, force=True)
+            end = f.get("end", "")
+            if not re.fullmatch(r"\d{4}-\d{2}", end):
+                raise ValueError("חודש סיום לא תקין.")
+            new = []
+            for r in rows:
+                r = list(r) + [""] * (10 - len(r))
+                if r[0] == f.get("id"):
+                    r[4] = end
+                new.append(r)
+            _rewrite_tab(_expenses_rows_cache, EXPENSES_TAB, EXPENSES_SHEET_DATA_RANGE, new)
+            flash("ההוצאה הקבועה עודכנה.")
+        elif action == "add_other":
+            amount = _money(f.get("amount"))
+            date = f.get("date", "")
+            datetime.date.fromisoformat(date)
+            if amount is None or amount <= 0:
+                raise ValueError("הקלידו סכום חיובי.")
+            _append_row(_other_income_rows_cache, OTHER_INCOME_TAB, [
+                uuid.uuid4().hex[:10], date, f.get("category", "אחר"), amount, f.get("note", "").strip()])
+            flash("ההכנסה נוספה.")
+        elif action == "delete_other":
+            rows = _read_tab_rows(_other_income_rows_cache, OTHER_INCOME_TAB, OTHER_INCOME_SHEET_DATA_RANGE, force=True)
+            _rewrite_tab(_other_income_rows_cache, OTHER_INCOME_TAB, OTHER_INCOME_SHEET_DATA_RANGE,
+                         [r for r in rows if r and r[0] != f.get("id")])
+            flash("ההכנסה נמחקה.")
+        elif action == "settings":
+            if f.get("reset"):
+                rows = []
+            else:
+                rows = [[k, f.get(k, "").strip()] for k in fin.DEFAULT_SETTINGS if f.get(k, "").strip() != ""]
+                if f.get("tax_brackets") and not fin.parse_brackets(f.get("tax_brackets")):
+                    raise ValueError("מדרגות המס לא בפורמט הנכון. דוגמה: 84120:10,120720:14,0:50")
+            _rewrite_tab(_tax_settings_rows_cache, TAX_SETTINGS_TAB, TAX_SETTINGS_SHEET_DATA_RANGE, rows)
+            flash("הגדרות המס נשמרו." if rows else "הגדרות המס חזרו לברירת המחדל.")
+        else:
+            flash("פעולה לא מוכרת.")
+    except ValueError as e:
+        msg = str(e)
+        flash(msg if any("֐" <= ch <= "׿" for ch in msg) else "הנתונים לא תקינים. בדקו תאריך וסכום.")
+    anchor = f.get("anchor", "")
+    return redirect(url_for("finance_page", month=back) + (f"#{anchor}" if anchor else ""))
 
 
 @app.route("/poster")

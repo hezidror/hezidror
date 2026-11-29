@@ -1,0 +1,297 @@
+{% extends "base.html" %}
+{% block title %}כספים - חזי מספרה{% endblock %}
+{% macro money(v) -%}<bdi dir="ltr">{{ "-" if v < -0.5 else "" }}{{ "{:,.0f}".format((v if v >= 0 else -v)) }}₪</bdi>{%- endmacro %}
+{% macro signed(v) -%}
+{%- if v|round(0) == 0 -%}<span class="muted"><bdi dir="ltr">0₪</bdi></span>
+{%- elif v > 0 -%}<bdi dir="ltr" class="pos">+{{ "{:,.0f}".format(v) }}₪</bdi>
+{%- else -%}<bdi dir="ltr" class="neg">−{{ "{:,.0f}".format(-v) }}₪</bdi>{%- endif -%}
+{%- endmacro %}
+{% macro hidden(anchor) -%}<input type="hidden" name="month" value="{{ ym }}"><input type="hidden" name="anchor" value="{{ anchor }}">{%- endmacro %}
+{% block head %}
+<style>
+  .wrap { max-width: 980px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 18px; }
+  .wrap h2 { font-family: var(--font-head); margin: 0; font-size: 20px; }
+  .wrap h3 { margin: 0; font-size: 16px; color: var(--muted); font-weight: 700; }
+  .sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 12px; }
+  .bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .c { background: var(--surface); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .c small { color: var(--muted); font-size: 13px; }
+  .c b { font-size: 21px; font-variant-numeric: tabular-nums; }
+  .c.hl { outline: 1px solid var(--accent); }
+  .tbl { overflow-x: auto; }
+  table { font-variant-numeric: tabular-nums; }
+  td.num, th.num { text-align: left; white-space: nowrap; }
+  tfoot td, tr.total td { font-weight: 800; border-top: 2px solid var(--line); }
+  tr.sub td { color: var(--muted); font-size: 13px; }
+  tr.key td { font-weight: 800; }
+  .pos { color: var(--ok); font-weight: 700; }
+  .neg { color: var(--danger); font-weight: 700; }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+  .tag.vat { color: var(--accent); }
+  form.add { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; align-items: end; padding: 12px; background: var(--surface); border-radius: 12px; }
+  form.add label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); min-width: 0; }
+  form.add input, form.add select { padding: 9px 10px; border-radius: 8px; font-size: 15px; width: 100%; }
+  form.add .chk { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); padding-bottom: 10px; }
+  form.add .chk input { width: 18px; height: 18px; }
+  .rowbtn { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); padding: 4px 8px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+  .rowbtn:hover { color: var(--danger); border-color: var(--danger); }
+  .inline { display: inline-flex; gap: 4px; align-items: center; margin: 0; }
+  .inline input { padding: 3px 6px; border-radius: 6px; font-size: 12px; width: 110px; }
+  .note { color: var(--muted); font-size: 13px; margin: 0; }
+  .warn { color: var(--accent); font-size: 13px; margin: 0; }
+  .bars { display: flex; flex-direction: column; gap: 8px; }
+  .br { display: grid; grid-template-columns: 70px 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+  .br .lanes { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .br .lane { height: 10px; border-radius: 5px; min-width: 2px; }
+  .lane.in { background: var(--gold-grad); }
+  .lane.out { background: #c46a5a; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 8px; border-radius: 3px; margin-inline-end: 4px; }
+  details.settings summary { cursor: pointer; font-weight: 800; color: var(--accent); }
+  .sgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+  .sgrid label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+  .sgrid input { padding: 8px 10px; border-radius: 8px; font-size: 15px; }
+  .disclaimer { border: 1px dashed var(--line); border-radius: 12px; padding: 12px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; } .cards .c:last-child { grid-column: span 2; } }
+  @media (max-width: 520px) { th, td { padding: 7px 6px; font-size: 13px; } .hide-sm { display: none; } }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1>כספים</h1>
+  <nav>
+    <a href="{{ url_for('app_home') }}">אפליקציה</a>
+    <a href="{{ url_for('daily_page') }}">סגירת יום</a>
+    <a href="{{ url_for('dashboard') }}">הכנסות</a>
+  </nav>
+</header>
+<datalist id="cats">{% for c in categories %}<option value="{{ c }}">{% endfor %}{% for c in tax_categories %}<option value="{{ c }}">{% endfor %}</datalist>
+<div class="wrap">
+  {% with messages = get_flashed_messages() %}{% for msg in messages %}<div class="flash">{{ msg }}</div>{% endfor %}{% endwith %}
+
+  <div class="bar">
+    <a class="btn-ghost" href="{{ url_for('finance_page', month=prev_month) }}">→ חודש קודם</a>
+    <h2>{{ month_label }}</h2>
+    <a class="btn-ghost" href="{{ url_for('finance_page', month=next_month) }}">חודש הבא ←</a>
+  </div>
+
+  <div class="cards">
+    <div class="c"><small>הכנסות (כולל מע"מ)</small><b>{{ money(m.income_gross) }}</b><small>נטו {{ money(m.income_net) }}</small></div>
+    <div class="c"><small>הוצאות (כולל מע"מ)</small><b>{{ money(m.exp_gross) }}</b><small>נטו {{ money(m.exp_net) }}</small></div>
+    <div class="c"><small>מע"מ לתשלום</small><b>{{ money(m.vat_due) }}</b><small>עסקאות פחות תשומות</small></div>
+    <div class="c"><small>ביטוח לאומי + מס הכנסה</small><b>{{ money(m.bl + m.income_tax) }}</b><small>ב"ל {{ money(m.bl) }} · מס {{ money(m.income_tax) }}</small></div>
+    <div class="c hl"><small>נשאר נקי (הערכה)</small><b>{{ money(m.net_after_tax) }}</b><small>רווח {{ money(m.profit) }}</small></div>
+  </div>
+
+  <!-- חישוב המס לחודש -->
+  <section class="sec" id="calc">
+    <h2>חישוב לחודש</h2>
+    {% set inf = m.income_info %}
+    {% if inf.est_days %}<p class="warn">ב-{{ inf.est_days }} ימים בחודש לא נרשמה סגירת יום, ולכן {{ money(inf.estimated) }} מההכנסות מחושבים לפי היומן (הערכה). <a href="{{ url_for('daily_page', month=ym) }}">לסגירת יום</a></p>{% endif %}
+    <div class="tbl"><table>
+      <tbody>
+        <tr class="key"><td>הכנסות חייבות במס (כולל מע"מ)</td><td class="num">{{ money(m.income_gross) }}</td></tr>
+        <tr class="sub"><td>· מסגירות יום: מזומן {{ money(inf.cash) }}, אשראי {{ money(inf.credit) }}{% if inf.estimated %} · הערכה מהיומן {{ money(inf.estimated) }}{% endif %}</td><td class="num">{{ money(inf.recorded) }}</td></tr>
+        <tr><td>פחות מע"מ עסקאות ({{ s.vat_rate|round(1) }}%)</td><td class="num">{{ money(-m.vat_out) }}</td></tr>
+        <tr class="key"><td>הכנסה נטו</td><td class="num">{{ money(m.income_net) }}</td></tr>
+        <tr><td>פחות הוצאות נטו (בלי מע"מ מוכר)</td><td class="num">{{ money(-m.exp_net) }}</td></tr>
+        <tr class="key"><td>רווח</td><td class="num">{{ money(m.profit) }}</td></tr>
+        <tr><td>ביטוח לאומי ובריאות</td><td class="num">{{ money(-m.bl) }}</td></tr>
+        <tr class="sub"><td>· הכנסה חייבת למס הכנסה (רווח פחות {{ s.bl_deductible_share|round|int }}% מדמי הביטוח הלאומי)</td><td class="num">{{ money(m.taxable) }}</td></tr>
+        <tr><td>מס הכנסה (הערכה, אחרי {{ s.credit_points }} נקודות זיכוי)</td><td class="num">{{ money(-m.income_tax) }}</td></tr>
+        <tr class="total"><td>נשאר נקי</td><td class="num">{{ money(m.net_after_tax) }}</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <thead><tr><th>מע"מ</th><th class="num">סכום</th></tr></thead>
+      <tbody>
+        <tr><td>מע"מ עסקאות (על ההכנסות)</td><td class="num">{{ money(m.vat_out) }}</td></tr>
+        <tr><td>פחות מע"מ תשומות (על הוצאות עם מע"מ מוכר)</td><td class="num">{{ money(-m.vat_in) }}</td></tr>
+        <tr class="total"><td>מע"מ לתשלום לחודש</td><td class="num">{{ money(m.vat_due) }}</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">מס הכנסה החודשי הוא הערכה: המס השנתי כאילו כל השנה כמו החודש הזה, חלקי 12. המס על השנה כולה מחושב בסיכום השנתי למטה.</p>
+  </section>
+
+  <!-- הכנסות ללא מס -->
+  <section class="sec" id="other">
+    <h2>הכנסות ללא מס <span class="muted" style="font-size:15px">· {{ money(m.other_income) }}</span></h2>
+    <p class="note">החזרים, זיכויים, הלוואות והפקדות. לא נכנסות לחישוב המס.</p>
+    {% if other_m %}
+    <div class="tbl"><table>
+      <thead><tr><th>תאריך</th><th>סוג</th><th class="num">סכום</th><th class="hide-sm">הערה</th><th></th></tr></thead>
+      <tbody>{% for o in other_m %}
+        <tr><td>{{ o.date[8:10] }}/{{ o.date[5:7] }}</td><td>{{ o.category }}</td><td class="num">{{ money(o.amount) }}</td><td class="hide-sm muted">{{ o.note }}</td>
+          <td><form method="post" action="{{ url_for('finance_save') }}" class="inline">{{ hidden('other') }}<input type="hidden" name="action" value="delete_other"><input type="hidden" name="id" value="{{ o.id }}"><button class="rowbtn" onclick="return confirmDel(this)">מחיקה</button></form></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    <form class="add" method="post" action="{{ url_for('finance_save') }}">{{ hidden('other') }}
+      <input type="hidden" name="action" value="add_other">
+      <label>תאריך<input type="date" name="date" value="{{ today if today[:7] == ym else ym + '-01' }}" required></label>
+      <label>סוג<select name="category">{% for c in other_categories %}<option>{{ c }}</option>{% endfor %}</select></label>
+      <label>סכום (₪)<input name="amount" inputmode="decimal" required></label>
+      <label>הערה<input name="note"></label>
+      <button class="btn-gold" type="submit">+ הוספה</button>
+    </form>
+  </section>
+
+  <!-- הוצאות קבועות -->
+  <section class="sec" id="fixed">
+    <h2>הוצאות קבועות <span class="muted" style="font-size:15px">· {{ money(fixed_month_total) }} בחודש הזה</span></h2>
+    <p class="note">הוצאה שחוזרת כל חודש (שכירות, ארנונה, ביטוח). נספרת אוטומטית בכל חודש מחודש ההתחלה ועד חודש הסיום.</p>
+    {% if fixed %}
+    <div class="tbl"><table>
+      <thead><tr><th>תיאור</th><th>קטגוריה</th><th class="num">לחודש</th><th>מע"מ</th><th class="hide-sm">תקופה</th><th></th></tr></thead>
+      <tbody>{% for e in fixed %}
+        <tr{% if not (e.start <= ym and (not e.end or ym <= e.end)) %} style="opacity:.45"{% endif %}>
+          <td>{{ e.desc or '—' }}</td><td>{{ e.category }}</td><td class="num">{{ money(e.amount) }}</td>
+          <td>{% if e.vat %}<span class="tag vat">מוכר</span>{% else %}<span class="tag">לא</span>{% endif %}</td>
+          <td class="hide-sm muted">{{ e.start }}{% if e.end %} עד {{ e.end }}{% else %} והלאה{% endif %}</td>
+          <td style="display:flex;gap:4px;flex-wrap:wrap">
+            {% if not e.end %}<form method="post" action="{{ url_for('finance_save') }}" class="inline">{{ hidden('fixed') }}<input type="hidden" name="action" value="end_fixed"><input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="end" value="{{ ym }}"><button class="rowbtn" title="ההוצאה תיספר עד החודש הזה, כולל">הסתיימה</button></form>{% endif %}
+            <form method="post" action="{{ url_for('finance_save') }}" class="inline">{{ hidden('fixed') }}<input type="hidden" name="action" value="delete_expense"><input type="hidden" name="id" value="{{ e.id }}"><button class="rowbtn" onclick="return confirmDel(this)">מחיקה</button></form>
+          </td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    <p class="note">"הסתיימה" עוצרת את ההוצאה מהחודש הבא ואילך, והחודשים הקודמים לא משתנים. "מחיקה" מוחקת אותה מכל החודשים.</p>
+    {% endif %}
+    <form class="add" method="post" action="{{ url_for('finance_save') }}">{{ hidden('fixed') }}
+      <input type="hidden" name="action" value="add_expense"><input type="hidden" name="kind" value="fixed">
+      <label>תיאור<input name="desc" placeholder="למשל: שכירות המספרה" required></label>
+      <label>קטגוריה<input name="category" list="cats" required></label>
+      <label>סכום לחודש, כולל מע"מ (₪)<input name="amount" inputmode="decimal" required></label>
+      <label>מחודש<input type="month" name="start" value="{{ ym }}" required></label>
+      <label>עד חודש (רשות)<input type="month" name="end"></label>
+      <label class="chk"><input type="checkbox" name="vat" value="1" checked>יש מע"מ מוכר</label>
+      <button class="btn-gold" type="submit">+ הוספת שורה</button>
+    </form>
+  </section>
+
+  <!-- הוצאות משתנות -->
+  <section class="sec" id="variable">
+    <h2>הוצאות משתנות ב{{ month_label }} <span class="muted" style="font-size:15px">· {{ money(variable|sum(attribute='amount')) }}</span></h2>
+    <p class="note">כל קנייה או תשלום חד-פעמי: חומרים, ציוד, תיקונים. תשלומי מס (מע"מ, מקדמות, ביטוח לאומי) רושמים כאן בקטגוריה המתאימה, והם נספרים כ"שולם" ולא כהוצאה.</p>
+    {% if variable %}
+    <div class="tbl"><table>
+      <thead><tr><th>תאריך</th><th>תיאור / ספק</th><th>קטגוריה</th><th class="num">סכום</th><th>מע"מ</th><th></th></tr></thead>
+      <tbody>{% for e in variable %}
+        <tr><td>{{ e.date[8:10] }}/{{ e.date[5:7] }}</td><td>{{ e.desc or '—' }}{% if e.note %} <span class="muted">· {{ e.note }}</span>{% endif %}</td>
+          <td>{% if e.category in tax_categories %}<span class="tag vat">{{ e.category }}</span>{% else %}{{ e.category }}{% endif %}</td>
+          <td class="num">{{ money(e.amount) }}</td>
+          <td>{% if e.category in tax_categories %}—{% elif e.vat %}<span class="tag vat">מוכר</span>{% else %}<span class="tag">לא</span>{% endif %}</td>
+          <td><form method="post" action="{{ url_for('finance_save') }}" class="inline">{{ hidden('variable') }}<input type="hidden" name="action" value="delete_expense"><input type="hidden" name="id" value="{{ e.id }}"><button class="rowbtn" onclick="return confirmDel(this)">מחיקה</button></form></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    <form class="add" method="post" action="{{ url_for('finance_save') }}">{{ hidden('variable') }}
+      <input type="hidden" name="action" value="add_expense"><input type="hidden" name="kind" value="variable">
+      <label>תאריך<input type="date" name="date" value="{{ today if today[:7] == ym else ym + '-01' }}" required></label>
+      <label>תיאור / ספק<input name="desc" placeholder="למשל: לוריאל - צבעים"></label>
+      <label>קטגוריה<input name="category" list="cats" required></label>
+      <label>סכום כולל מע"מ (₪)<input name="amount" inputmode="decimal" required></label>
+      <label>הערה<input name="note"></label>
+      <label class="chk"><input type="checkbox" name="vat" value="1" checked>יש מע"מ מוכר</label>
+      <button class="btn-gold" type="submit">+ הוספת שורה</button>
+    </form>
+  </section>
+
+  <!-- תשלומי ספקים לפי קטגוריה -->
+  <section class="sec" id="cats-sum">
+    <h2>הוצאות לפי קטגוריה</h2>
+    {% set cats = (y.by_cat.keys()|list) %}
+    {% if cats %}
+    <div class="tbl"><table>
+      <thead><tr><th>קטגוריה</th><th class="num">{{ month_label }}</th><th class="num">שנת {{ year }}</th></tr></thead>
+      <tbody>
+        {% for c, v in y.by_cat|dictsort(by='value', reverse=true) %}
+        <tr><td>{{ c }}</td><td class="num">{{ money(m.by_cat.get(c, 0)) }}</td><td class="num">{{ money(v) }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td>סה"כ (כולל מע"מ)</td><td class="num">{{ money(m.exp_gross) }}</td><td class="num">{{ money(y.exp_gross) }}</td></tr></tfoot>
+    </table></div>
+    {% else %}<p class="note">עוד לא נרשמו הוצאות בשנה הזו.</p>{% endif %}
+  </section>
+
+  <!-- תשלומי מס -->
+  <section class="sec" id="taxes">
+    <h2>תשלומי מס · {{ year }}</h2>
+    <p class="note">מחושב לפי הנתונים מתחילת השנה, מול מה שנרשם כשולם בהוצאות המשתנות (בקטגוריות "תשלום מע"מ", "מקדמות מס הכנסה", "ביטוח לאומי").</p>
+    <div class="tbl"><table>
+      <thead><tr><th>מס</th><th class="num">מחושב</th><th class="num">שולם</th><th class="num">יתרה לתשלום</th></tr></thead>
+      <tbody>
+        <tr><td>מע"מ</td><td class="num">{{ money(y.vat_due) }}</td><td class="num">{{ money(y.tax_paid['תשלום מע"מ']) }}</td><td class="num">{{ money(y.vat_due - y.tax_paid['תשלום מע"מ']) }}</td></tr>
+        <tr><td>מס הכנסה (שנתי)</td><td class="num">{{ money(y.income_tax) }}</td><td class="num">{{ money(y.tax_paid['מקדמות מס הכנסה']) }}</td><td class="num">{{ money(y.income_tax - y.tax_paid['מקדמות מס הכנסה']) }}</td></tr>
+        <tr><td>ביטוח לאומי ובריאות</td><td class="num">{{ money(y.bl) }}</td><td class="num">{{ money(y.tax_paid['ביטוח לאומי']) }}</td><td class="num">{{ money(y.bl - y.tax_paid['ביטוח לאומי']) }}</td></tr>
+      </tbody>
+      {% set due = y.vat_due + y.income_tax + y.bl %}{% set paid = y.tax_paid.values()|sum %}
+      <tfoot><tr><td>סה"כ</td><td class="num">{{ money(due) }}</td><td class="num">{{ money(paid) }}</td><td class="num">{{ money(due - paid) }}</td></tr></tfoot>
+    </table></div>
+  </section>
+
+  <!-- הכנסות מול הוצאות -->
+  <section class="sec" id="vs">
+    <div class="bar"><h2>הכנסות מול הוצאות · {{ year }}</h2>
+      <div class="legend"><span><i style="background:var(--gold-grad)"></i>הכנסות נטו</span><span><i style="background:#c46a5a"></i>הוצאות נטו</span></div></div>
+    <div class="bars">
+      {% for r in months if r.income_net or r.exp_net %}
+      <a class="br" href="{{ url_for('finance_page', month=r.ym) }}" style="color:inherit;text-decoration:none{% if r.ym == ym %};font-weight:800{% endif %}">
+        <span>{{ r.label }}</span>
+        <span class="lanes">
+          <span class="lane in" style="width:{{ (r.income_net / max_bar * 100)|round(1) }}%"></span>
+          <span class="lane out" style="width:{{ (r.exp_net / max_bar * 100)|round(1) }}%"></span>
+        </span>
+        <span>{{ signed(r.profit) }}</span>
+      </a>
+      {% else %}<p class="note">אין עדיין נתונים לשנה הזו.</p>{% endfor %}
+    </div>
+  </section>
+
+  <!-- סיכום שנתי -->
+  <section class="sec" id="year">
+    <h2>סיכום שנתי {{ year }}</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>חודש</th><th class="num">הכנסות נטו</th><th class="num">הוצאות נטו</th><th class="num">רווח</th><th class="num">מע"מ לתשלום</th><th class="num">ב"ל</th><th class="num">מס הכנסה</th><th class="num">נקי</th></tr></thead>
+      <tbody>{% for r in months if r.income_gross or r.exp_gross %}
+        <tr{% if r.ym == ym %} style="background:var(--chip)"{% endif %}><td><a href="{{ url_for('finance_page', month=r.ym) }}" style="color:inherit">{{ r.label }}</a></td>
+          <td class="num">{{ money(r.income_net) }}</td><td class="num">{{ money(r.exp_net) }}</td><td class="num">{{ signed(r.profit) }}</td>
+          <td class="num">{{ money(r.vat_due) }}</td><td class="num">{{ money(r.bl) }}</td><td class="num">{{ money(r.income_tax) }}</td><td class="num">{{ money(r.net_after_tax) }}</td></tr>
+      {% endfor %}</tbody>
+      <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y.income_net) }}</td><td class="num">{{ money(y.exp_net) }}</td><td class="num">{{ signed(y.profit) }}</td>
+        <td class="num">{{ money(y.vat_due) }}</td><td class="num">{{ money(y.bl) }}</td><td class="num">{{ money(y.income_tax) }}</td><td class="num">{{ money(y.net_after_tax) }}</td></tr></tfoot>
+    </table></div>
+    <p class="note">הכנסות ברוטו בשנה: {{ money(y.income_gross) }} · הכנסות ללא מס: {{ money(y.other_income) }} · מס הכנסה בשורת הסה"כ מחושב על הרווח של כל השנה (סכום ההערכות החודשיות: {{ money(y.income_tax_monthly_sum) }}).</p>
+  </section>
+
+  <!-- הגדרות מס -->
+  <section class="sec" id="settings">
+    <details class="settings">
+      <summary>הגדרות מס (שיעורים ומדרגות)</summary>
+      <form method="post" action="{{ url_for('finance_save') }}">{{ hidden('settings') }}
+        <input type="hidden" name="action" value="settings">
+        <div class="sgrid">
+          {% for k, label in setting_labels.items() %}
+          <label>{{ label }}<input name="{{ k }}" value="{{ s[k] }}" {% if k != 'tax_brackets' %}inputmode="decimal"{% endif %} dir="ltr"></label>
+          {% endfor %}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button class="btn-gold" type="submit">שמירת הגדרות</button>
+          <button class="btn-ghost" type="submit" name="reset" value="1">חזרה לברירת המחדל</button>
+        </div>
+      </form>
+      <p class="note" style="margin-top:10px">ברירות המחדל הן לשנת 2026 לפי מה שידוע בזמן הבנייה: מע"מ 18%, מדרגות מס הכנסה, נקודות זיכוי (2.25 לגבר תושב ישראל), ושיעורי ביטוח לאומי לעצמאי. כדאי לאמת אותן מול רואה החשבון ולעדכן כאן.</p>
+    </details>
+  </section>
+
+  <div class="disclaimer">כל החישובים כאן הם <b>הערכה</b> לתכנון ולמעקב, ולא תחליף לרואה חשבון או לדיווח הרשמי. הם לא כוללים, למשל: הפקדות לפנסיה ולקרן השתלמות, פחת על ציוד, הוצאות רכב מוכרות חלקית, ונקודות זיכוי נוספות (ילדים, תואר ועוד).</div>
+</div>
+<script>
+function confirmDel(btn) {
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = "1"; const t = btn.textContent; btn.textContent = "לאשר?"; btn.style.color = "var(--danger)";
+  setTimeout(() => { delete btn.dataset.armed; btn.textContent = t; btn.style.color = ""; }, 3500);
+  return false;
+}
+</script>
+{% endblock %}
