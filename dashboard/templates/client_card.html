@@ -125,6 +125,10 @@
         </div>
         {% endfor %}
       </div>
+      <button type="button" class="copy-prev" data-date="{{ row.date }}" hidden>
+        ↺ מלא כמו הביקור הקודם
+      </button>
+      <span class="copy-msg muted" data-date="{{ row.date }}"></span>
       <button type="button" class="add-detail-row" data-date="{{ row.date }}"
               style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--chip); cursor:pointer; font-size:13px;">
         + הוסף שורה
@@ -146,6 +150,8 @@
 <footer>השדות הידניים נשמרים בגיליון נפרד - היומן עצמו נשאר read-only, כלום לא נכתב אליו.</footer>
 
 <style>
+  .copy-prev { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 700; margin-inline-end: 6px; }
+  .copy-msg { font-size: 12px; margin-inline-end: 6px; }
   .visit-note { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
   .visit-note span { font-size: 12px; }
   .visit-note textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; resize: vertical; min-height: 44px; }
@@ -187,6 +193,51 @@ document.querySelectorAll(".treatment-type-select").forEach(select => {
   select.addEventListener("change", () => refreshVisit(select.dataset.date));
   refreshVisit(select.dataset.date);
 });
+
+// ---- "מלא כמו הביקור הקודם": מעתיק סוג טיפול ושורות חומרים מביקור קודם ----
+const VISITS = {{ history|tojson }};
+const DETAIL_KEYS = ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount"];
+const hasDetails = (v) => (v.details || []).some(d => DETAIL_KEYS.some(k => (d[k] || "").trim()));
+const sel = (date) => document.querySelector('.treatment-type-select[data-date="' + CSS.escape(date) + '"]');
+
+// הביקור הקודם עם חומרים רשומים; אם בביקור הנוכחי כבר נבחר סוג טיפול - מאותו סוג
+function previousFor(date) {
+  const type = sel(date) ? sel(date).value : "";
+  const earlier = VISITS.filter(v => v.date < date && hasDetails(v)).sort((a, b) => b.date.localeCompare(a.date));
+  return (type && earlier.find(v => v.treatment_type === type)) || earlier[0] || null;
+}
+function updateCopyButtons() {
+  document.querySelectorAll(".copy-prev").forEach(btn => {
+    const src = previousFor(btn.dataset.date);
+    btn.hidden = !src;
+    if (src) btn.textContent = "↺ מלא כמו הביקור הקודם (" + src.date_display.slice(0, 5) + (src.treatment_type ? " · " + src.treatment_type : "") + ")";
+  });
+}
+document.querySelectorAll(".copy-prev").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const date = btn.dataset.date, src = previousFor(date);
+    if (!src) return;
+    const s = sel(date);
+    if (s && src.treatment_type) {
+      if (![...s.options].some(o => o.value === src.treatment_type)) s.add(new Option(src.treatment_type, src.treatment_type));
+      s.value = src.treatment_type;
+    }
+    const container = document.querySelector('.detail-rows[data-date="' + CSS.escape(date) + '"]');
+    const rows = () => container.querySelectorAll(".detail-row");
+    const want = src.details.filter(d => DETAIL_KEYS.some(k => (d[k] || "").trim()));
+    while (rows().length < want.length) container.appendChild(rows()[rows().length - 1].cloneNode(true));
+    while (rows().length > want.length && rows().length > 1) rows()[rows().length - 1].remove();
+    rows().forEach((row, i) => DETAIL_KEYS.forEach(k => {
+      const inp = row.querySelector('input[name="' + k + '"]');
+      if (inp) inp.value = (want[i] && want[i][k]) || "";
+    }));
+    refreshVisit(date);
+    const msg = document.querySelector('.copy-msg[data-date="' + CSS.escape(date) + '"]');
+    if (msg) msg.textContent = "הועתק מ-" + src.date_display + ". אפשר לשנות, ואז שמירה.";
+  });
+});
+document.querySelectorAll(".treatment-type-select").forEach(s => s.addEventListener("change", updateCopyButtons));
+updateCopyButtons();
 
 document.querySelectorAll(".add-detail-row").forEach(btn => {
   btn.addEventListener("click", () => {
