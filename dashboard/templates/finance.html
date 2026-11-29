@@ -123,7 +123,7 @@
   <!-- הכנסות ללא מס -->
   <section class="sec" id="other">
     <h2>הכנסות ללא מס <span class="muted" style="font-size:15px">· {{ money(m.other_income) }}</span></h2>
-    <p class="note">החזרים, זיכויים, הלוואות והפקדות. לא נכנסות לחישוב המס.</p>
+    <p class="note">החזרים, זיכויים, הלוואות והפקדות. לא נכנסות לחישוב המס.{% if daily_notax %} כולל {{ money(daily_notax) }} שנרשמו בסגירת יום.{% endif %}</p>
     {% if other_m %}
     <div class="tbl"><table>
       <thead><tr><th>תאריך</th><th>סוג</th><th class="num">סכום</th><th class="hide-sm">הערה</th><th></th></tr></thead>
