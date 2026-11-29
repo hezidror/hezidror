@@ -129,6 +129,11 @@
               style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--chip); cursor:pointer; font-size:13px;">
         + הוסף שורה
       </button>
+      <label class="visit-note">
+        <span class="muted">הערה לביקור</span>
+        <input type="hidden" name="note_date" value="{{ row.date }}">
+        <textarea name="visit_note" rows="2" placeholder="הערה אחת לכל הביקור">{{ row.note }}</textarea>
+      </label>
     </div>
     {% endfor %}
 
@@ -140,6 +145,11 @@
 </main>
 <footer>השדות הידניים נשמרים בגיליון נפרד - היומן עצמו נשאר read-only, כלום לא נכתב אליו.</footer>
 
+<style>
+  .visit-note { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+  .visit-note span { font-size: 12px; }
+  .visit-note textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; resize: vertical; min-height: 44px; }
+</style>
 <script>
 const FIELD_SETS = {{ field_sets|tojson }};
 const FIELD_SET_DEFAULT = {{ field_set_default|tojson }};

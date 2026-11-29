@@ -37,6 +37,18 @@
 
   .autobox { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); cursor: pointer; font-size: 15px; }
   .autobox input { width: 22px; height: 22px; accent-color: #e8bb5a; flex: none; margin-top: 2px; }
+  .datebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .datebar input { flex: 1 1 150px; min-width: 0; padding: 10px 12px; border-radius: 12px; font-size: 16px; }
+  .dbtn { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .dbtn.today { border-color: var(--accent); color: var(--accent); }
+  .arow { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: stretch; }
+  .arow .item { min-width: 0; }
+  .ns { border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font-weight: 700; font-size: 13px; padding: 0 12px; cursor: pointer; min-width: 74px; }
+  .ns.armed { background: var(--danger); color: #1a1209; border-color: var(--danger); }
+  .ns.undo { color: var(--accent); }
+  .arow.noshow .item { opacity: .5; }
+  .arow.noshow .n { text-decoration: line-through; }
+  .tag.bad { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
   .tabbar { position: fixed; inset: auto 0 0 0; background: var(--card); border-top: 1px solid var(--line);
     display: grid; grid-template-columns: repeat(5, 1fr);
     padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); z-index: 5; }
@@ -48,7 +60,7 @@
 {% block body %}
 <div class="app">
   <div class="top">
-    <div class="brand"><small>חזי דרור · עיצוב שיער</small><h1>המספרה היום</h1></div>
+    <div class="brand"><small>חזי דרור · עיצוב שיער</small><h1 id="title">המספרה היום</h1></div>
     <button class="refresh" id="refresh" type="button" aria-label="רענון">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>
     </button>
@@ -59,6 +71,13 @@
     <div class="results" id="results"></div>
   </div>
 
+  <div class="datebar" role="group" aria-label="בחירת תאריך">
+    <button type="button" class="dbtn" id="prevDay" aria-label="יום קודם">→ יום קודם</button>
+    <input type="date" id="pickDate" aria-label="תאריך">
+    <button type="button" class="dbtn" id="nextDay" aria-label="יום הבא">יום הבא ←</button>
+    <button type="button" class="dbtn today" id="goToday" hidden>חזרה להיום</button>
+  </div>
+
   <label class="autobox" for="auto-open">
     <input type="checkbox" id="auto-open" checked>
     <span><strong>פתיחה אוטומטית של הכרטסת</strong><br>
@@ -66,7 +85,7 @@
   </label>
 
   <section class="sec">
-    <h2>הגיעו עכשיו <span class="muted" id="checkinCount"></span></h2>
+    <h2><span id="checkinTitle">הגיעו עכשיו</span> <span class="muted" id="checkinCount"></span></h2>
     <div class="list" id="checkins"><div class="empty">טוען…</div></div>
     {% if not has_checkin %}
     <p class="note">הצ'ק-אין בברקוד עוד לא מופעל: חסר CHECKIN_SECRET בהגדרות השרת. ההסבר ב-README.</p>
@@ -74,7 +93,7 @@
   </section>
 
   <section class="sec">
-    <h2>תורים היום <span class="muted" id="dayLabel"></span></h2>
+    <h2><span id="apptTitle">תורים היום</span> <span class="muted" id="dayLabel"></span></h2>
     <div class="list" id="appts"><div class="empty">טוען…</div></div>
   </section>
 </div>
@@ -125,16 +144,63 @@ $("q").addEventListener("input", () => {
   }).join("");
 });
 
-// ---- today ----
+// ---- date ----
+const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const todayIso = () => iso(new Date());
+let viewDate = new URLSearchParams(location.search).get("date") || todayIso();
+function setDate(d) {
+  viewDate = d || todayIso();
+  const isToday = viewDate === todayIso();
+  history.replaceState(null, "", isToday ? location.pathname : "?date=" + viewDate);
+  $("pickDate").value = viewDate;
+  $("goToday").hidden = isToday;
+  lastCount = null;
+  $("checkins").innerHTML = $("appts").innerHTML = '<div class="empty">טוען…</div>';
+  loadToday(false);
+}
+function shift(days) { const d = new Date(viewDate + "T12:00:00"); d.setDate(d.getDate() + days); setDate(iso(d)); }
+$("prevDay").onclick = () => shift(-1);
+$("nextDay").onclick = () => shift(1);
+$("goToday").onclick = () => setDate(todayIso());
+$("pickDate").addEventListener("change", () => { if ($("pickDate").value) setDate($("pickDate").value); });
+
+// ---- "didn't arrive" ----
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest(".ns");
+  if (!b) return;
+  e.preventDefault();
+  const undo = b.dataset.undo === "1";
+  if (!undo && !b.classList.contains("armed")) {
+    b.classList.add("armed"); b.textContent = "לאשר?";
+    setTimeout(() => { if (b.isConnected && b.classList.contains("armed")) { b.classList.remove("armed"); b.textContent = "לא הגיע"; } }, 3500);
+    return;
+  }
+  b.disabled = true;
+  try {
+    const r = await fetch("{{ url_for('api_no_show') }}", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event_id: b.dataset.id, name: b.dataset.name, date: viewDate, undo }) });
+    if (!r.ok) throw new Error();
+  } catch (err) { alert("לא הצלחתי לשמור. נסו שוב."); }
+  loadToday(false);
+});
+
+// ---- day ----
 let lastCount = null;
 async function loadToday(force) {
   $("refresh").classList.add("spin");
+  const asked = viewDate;
   try {
-    const r = await fetch("{{ url_for('api_today') }}" + (force ? "?refresh=1" : ""), { headers: { "Accept": "application/json" } });
+    const qs = new URLSearchParams({ date: viewDate }); if (force) qs.set("refresh", "1");
+    const r = await fetch("{{ url_for('api_today') }}?" + qs, { headers: { "Accept": "application/json" } });
     if (r.redirected || r.status === 401) { location.href = "{{ url_for('login') }}?next=/app"; return; }
     const data = await r.json();
+    if (asked !== viewDate) return;
+    const T = data.is_today;
+    $("title").textContent = T ? "המספרה היום" : data.date;
+    $("checkinTitle").textContent = T ? "הגיעו עכשיו" : "הגיעו";
+    $("apptTitle").textContent = T ? "תורים היום" : "תורים";
     $("dayLabel").textContent = data.date + (data.appointments.length ? ` · ${data.appointments.length} תורים` : "");
-    $("checkinCount").textContent = data.checkins.length ? `· ${data.checkins.length} היום` : "";
+    $("checkinCount").textContent = data.checkins.length ? `· ${data.checkins.length}${T ? " היום" : ""}` : "";
 
     const fresh = lastCount !== null && data.checkins.length > lastCount ? data.checkins.length - lastCount : 0;
     lastCount = data.checkins.length;
@@ -145,16 +211,21 @@ async function loadToday(force) {
         <span class="b">${c.is_new ? '<span class="tag new">חדש/ה</span>' : ""}${c.next_is_gift ? '<span class="tag gold">ביקור מתנה</span>' : ""}</span>
         <span class="s"><bdi dir="ltr">${esc(c.phone_display)}</bdi>${!c.is_new && c.stamps !== null ? ` · כרטיסייה ${c.stamps}/${LOYALTY}` : ""}</span>
       </a>`).join("")
-      : `<div class="empty">עוד אף אחד לא סרק את הברקוד היום. מי שיסרוק יופיע כאן מיד.</div>`;
+      : `<div class="empty">${T ? "עוד אף אחד לא סרק את הברקוד היום. מי שיסרוק יופיע כאן מיד." : "אף אחד לא סרק את הברקוד ביום הזה."}</div>`;
 
     $("appts").innerHTML = data.appointments.length ? data.appointments.map(a => `
-      <a class="item" href="${esc(a.url)}">
-        <span class="t">${esc(a.time)}</span>
-        <span class="n">${esc(a.name)}</span>
-        <span class="b">${a.arrived ? '<span class="tag ok">הגיע/ה</span>' : ""}${a.gift ? '<span class="tag gold">מתנה</span>' : ""}</span>
-        <span class="s">${esc(a.treatment)}${a.phone_display ? ` · <bdi dir="ltr">${esc(a.phone_display)}</bdi>` : ""}</span>
-      </a>`).join("")
-      : `<div class="empty">אין תורים ביומן להיום.</div>`;
+      <div class="arow ${a.no_show ? "noshow" : ""}">
+        <a class="item" href="${esc(a.url)}">
+          <span class="t">${esc(a.time)}</span>
+          <span class="n">${esc(a.name)}</span>
+          <span class="b">${a.no_show ? '<span class="tag bad">לא הגיע/ה</span>' : (a.arrived ? '<span class="tag ok">הגיע/ה</span>' : "")}${a.gift ? '<span class="tag gold">מתנה</span>' : ""}</span>
+          <span class="s">${esc(a.treatment)}${a.phone_display ? ` · <bdi dir="ltr">${esc(a.phone_display)}</bdi>` : ""}</span>
+        </a>
+        ${a.id ? (a.no_show
+          ? `<button type="button" class="ns undo" data-undo="1" data-id="${esc(a.id)}" data-name="${esc(a.name)}">ביטול</button>`
+          : `<button type="button" class="ns" data-id="${esc(a.id)}" data-name="${esc(a.name)}">לא הגיע</button>`) : ""}
+      </div>`).join("")
+      : `<div class="empty">אין תורים ביומן ${T ? "להיום" : "ביום הזה"}.</div>`;
     if (fresh && navigator.vibrate) navigator.vibrate(200);
   } catch (e) {
     $("checkins").innerHTML = `<div class="empty">לא הצלחתי לטעון. בדקו את החיבור ולחצו על כפתור הרענון.</div>`;
@@ -163,7 +234,7 @@ async function loadToday(force) {
   }
 }
 $("refresh").addEventListener("click", () => loadToday(true));
-loadToday(false);
+setDate(viewDate);
 // כל 30 שניות בודקים אם מישהו סרק (קריאה קלה מהקאש; הצ'ק-אין עצמו מעדכן את הקאש מיד)
 setInterval(() => { if (!document.hidden) loadToday(false); }, 15000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadToday(false); });

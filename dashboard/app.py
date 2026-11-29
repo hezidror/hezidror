@@ -39,8 +39,9 @@ PRICES_SHEET_WRITE_START = "Prices!A2"
 # המחירון - לא ביומן, שנשאר read-only. כל ביקור יכול להכיל כמה "שורות פרטים"
 # (RowIndex) - בעיקר לצבע, כשמערבבים שני מספרי צבע באותו ביקור.
 # עמודות: Client, Date, TreatmentType, RowIndex, Company, TypeDetail, Number,
-# Amount, OxidantType, OxidantAmount.
-CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:J5000"
+# Amount, OxidantType, OxidantAmount, VisitNote.
+# VisitNote - הערה אחת לכל ביקור (לקוח+תאריך), נשמרת רק בשורה הראשונה (RowIndex 0).
+CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:K5000"
 CLIENT_NOTES_SHEET_WRITE_START = "ClientNotes!A2"
 
 # אפליקציית המספרה (צ'ק-אין בברקוד + כרטיסייה):
@@ -52,12 +53,15 @@ CLIENTS_TAB = "Clients"
 CHECKINS_TAB = "Checkins"
 CLIENTS_SHEET_DATA_RANGE = "Clients!A2:D5000"
 CHECKINS_SHEET_DATA_RANGE = "Checkins!A2:D20000"
+NOSHOWS_TAB = "NoShows"
+NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
 TAB_HEADERS = {
     CLIENTS_TAB: ["Phone", "Name", "CreatedAt", "Source"],
     CHECKINS_TAB: ["Time", "Phone", "Name", "IsNew"],
     BROADCASTS_TAB: ["Time", "Mode", "Status", "Message"],
+    NOSHOWS_TAB: ["EventId", "Client", "Date", "MarkedAt"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -106,7 +110,6 @@ TREATMENT_FIELD_SETS = {
         {"key": "company", "label": "חברה"},
         {"key": "type_detail", "label": "סוג החלקה"},
         {"key": "amount", "label": "כמות"},
-        {"key": "number", "label": "הערה"},
     ],
     "פסים": [
         {"key": "amount", "label": "כמות החומר"},
@@ -114,7 +117,30 @@ TREATMENT_FIELD_SETS = {
         {"key": "oxidant_amount", "label": "כמות חמצן"},
     ],
 }
-TREATMENT_FIELD_SET_DEFAULT = [{"key": "type_detail", "label": "הערה"}]
+# בטיפולים בלי סט שדות משלהם אין שדות בשורה - רק הערת הביקור (שדה אחד ליום).
+TREATMENT_FIELD_SET_DEFAULT = []
+# שדות שפעם שימשו כ"הערה" בתוך השורה. הערכים שלהם מועברים להערת הביקור.
+LEGACY_NOTE_KEY = {"החלקה": "number"}
+LEGACY_NOTE_KEY_DEFAULT = "type_detail"
+
+
+def legacy_note_key(treatment_type):
+    if treatment_type in LEGACY_NOTE_KEY:
+        return LEGACY_NOTE_KEY[treatment_type]
+    if treatment_type in TREATMENT_FIELD_SETS:
+        return None
+    return LEGACY_NOTE_KEY_DEFAULT
+
+
+def visit_note_for(entry):
+    """הערת הביקור; אם אין - משחזרים מהשדה הישן שהיה 'הערה' בתוך השורות."""
+    if entry.get("note"):
+        return entry["note"]
+    key = legacy_note_key(entry.get("treatment_type", ""))
+    if not key:
+        return ""
+    vals = [d.get(key, "").strip() for d in entry.get("details") or [] if d.get(key, "").strip()]
+    return " · ".join(vals)
 # סוגי טיפול שמאפשרים כמה שורות פרטים (כפתור "הוסף שורה") - צבע (ערבוב של
 # כמה מספרי צבע באותו ביקור) והחלקה (למשל שלב ראשון ושני עם סוג/כמות שונים).
 MULTI_ROW_TREATMENT_TYPES = {"צבע", "החלקה"}
@@ -151,6 +177,7 @@ _client_notes_rows_cache = {"rows": None, "fetched_at": None}
 _clients_rows_cache = {"rows": None, "fetched_at": None}
 _checkins_rows_cache = {"rows": None, "fetched_at": None}
 _broadcasts_rows_cache = {"rows": None, "fetched_at": None}
+_noshows_rows_cache = {"rows": None, "fetched_at": None}
 _ensured_tabs = set()
 CACHE_TTL_SECONDS = 300
 
@@ -336,9 +363,11 @@ def load_client_notes():
             "oxidant_type": row[8] if len(row) > 8 else "",
             "oxidant_amount": row[9] if len(row) > 9 else "",
         }
-        entry = notes.setdefault((client, date), {"treatment_type": "", "details": []})
+        entry = notes.setdefault((client, date), {"treatment_type": "", "details": [], "note": ""})
         if treatment_type:
             entry["treatment_type"] = treatment_type
+        if len(row) > 10 and row[10].strip() and not entry["note"]:
+            entry["note"] = row[10]
         entry["details"].append((row_index, detail))
 
     for entry in notes.values():
@@ -364,6 +393,7 @@ def save_client_notes(notes):
                 client, date, treatment_type, idx,
                 d.get("company", ""), d.get("type_detail", ""), d.get("number", ""),
                 d.get("amount", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", ""),
+                entry.get("note", "") if idx == 0 else "",
             ])
     if rows:
         service.spreadsheets().values().update(
@@ -406,10 +436,12 @@ def fetch_events():
     return events
 
 
-def get_cached_events(force=False):
+def get_cached_events(force=False, include_no_shows=False):
     """כמו fetch_events(), אבל עם cache משותף (CACHE_TTL_SECONDS) - כל מסך
     שצריך את היסטוריית היומן (דשבורד, לקוחות, כרטסת לקוח) קורא לזה במקום
-    ל-fetch_events() ישירות, כדי לא לבצע שליפה כבדה מה-API בכל בקשה."""
+    ל-fetch_events() ישירות, כדי לא לבצע שליפה כבדה מה-API בכל בקשה.
+    תורים שסומנו "לא הגיע" לא נספרים (הכנסות, ביקורים, כרטיסייה) - אלא אם
+    include_no_shows=True (מסך התורים של יום, שמציג אותם עם אפשרות לבטל)."""
     now = datetime.datetime.utcnow()
     stale = (
         not _events_cache["events"]
@@ -419,7 +451,17 @@ def get_cached_events(force=False):
     if force or stale:
         _events_cache["events"] = fetch_events()
         _events_cache["fetched_at"] = now
-    return _events_cache["events"]
+    if include_no_shows:
+        return _events_cache["events"]
+    no_shows = load_no_show_ids()
+    if not no_shows:
+        return _events_cache["events"]
+    return [e for e in _events_cache["events"] if e.get("id") not in no_shows]
+
+
+def load_no_show_ids():
+    rows = _read_tab_rows(_noshows_rows_cache, NOSHOWS_TAB, NOSHOWS_SHEET_DATA_RANGE)
+    return {r[0] for r in rows if r and r[0]}
 
 
 def parse_event(ev, color_id_to_treatment=None):
@@ -694,11 +736,24 @@ def client_card(name):
             if detail_date and any(detail.values()):
                 details_by_date[detail_date].append(detail)
 
-        for date, treatment_type in treatment_type_by_date.items():
+        note_by_date = {
+            d.strip(): n.strip()
+            for d, n in zip(request.form.getlist("note_date"), request.form.getlist("visit_note"))
+            if d.strip()
+        }
+
+        for date in set(treatment_type_by_date) | set(note_by_date):
+            treatment_type = treatment_type_by_date.get(date, "")
             details = details_by_date.get(date, [])
-            if not treatment_type and not details:
+            # השדה הישן של "הערה" בתוך השורה הועבר להערת הביקור - לא שומרים אותו פעמיים
+            key = legacy_note_key(treatment_type)
+            if key:
+                details = [{**d, key: ""} for d in details]
+                details = [d for d in details if any(d.values())]
+            note = note_by_date.get(date, "")
+            if not treatment_type and not details and not note:
                 continue
-            all_notes[(name, date)] = {"treatment_type": treatment_type, "details": details}
+            all_notes[(name, date)] = {"treatment_type": treatment_type, "details": details, "note": note}
 
         save_client_notes(all_notes)
         flash("הכרטסת עודכנה בהצלחה")
@@ -739,6 +794,7 @@ def client_card(name):
             # אפשרות לשנות; ברגע שנשמר שינוי ידני, הוא גובר.
             "treatment_type": note.get("treatment_type") or treatment,
             "details": note.get("details") or [{}],
+            "note": visit_note_for({**note, "treatment_type": note.get("treatment_type") or treatment}) if note else "",
         })
     # תמיד יש שורה לביקור של היום (גם ללקוח שלא ביומן / בלי תור), כדי שאפשר
     # יהיה לרשום צבע וטיפול כשהוא מגיע.
@@ -752,6 +808,7 @@ def client_card(name):
             "price": 0,
             "treatment_type": note.get("treatment_type", ""),
             "details": note.get("details") or [{}],
+            "note": visit_note_for(note) if note else "",
             "walk_in": True,
         })
     history.sort(key=lambda h: h["date"], reverse=True)
@@ -905,8 +962,8 @@ def upsert_client(phone, name, source):
     return name, True
 
 
-def load_checkins_today():
-    today = local_now().strftime("%Y-%m-%d")
+def load_checkins_today(date_key=None):
+    today = date_key or local_now().strftime("%Y-%m-%d")
     out = []
     for row in _read_tab_rows(_checkins_rows_cache, CHECKINS_TAB, CHECKINS_SHEET_DATA_RANGE):
         if len(row) < 3 or not row[0].startswith(today):
@@ -1024,17 +1081,26 @@ def app_home():
 def api_today():
     if request.args.get("refresh") == "1":
         _read_tab_rows(_checkins_rows_cache, CHECKINS_TAB, CHECKINS_SHEET_DATA_RANGE, force=True)
-    events = get_cached_events(force=request.args.get("refresh") == "1")
+    force = request.args.get("refresh") == "1"
+    if force:
+        _read_tab_rows(_noshows_rows_cache, NOSHOWS_TAB, NOSHOWS_SHEET_DATA_RANGE, force=True)
+    events = get_cached_events(force=force)
+    all_events = get_cached_events(include_no_shows=True)
+    no_shows = load_no_show_ids()
     color_id_to_treatment = {cid: n for n, cid in load_price_colors().items()}
     counts = visits_by_client(events, color_id_to_treatment)
     clients = load_clients()
     phone_by_name = {c["name"]: p for p, c in clients.items()}
-    today = local_now().date()
-    checkins = load_checkins_today()
+    real_today = local_now().date()
+    try:
+        today = datetime.date.fromisoformat(request.args.get("date", "")) if request.args.get("date") else real_today
+    except ValueError:
+        today = real_today
+    checkins = load_checkins_today(today.strftime("%Y-%m-%d"))
     arrived = {c["name"] for c in checkins}
 
     appts = []
-    for ev in events:
+    for ev in all_events:
         if ev.get("eventType") == "birthday":
             continue
         parsed = parse_event(ev, color_id_to_treatment)
@@ -1047,12 +1113,17 @@ def api_today():
         past = counts[name]["visits"] if name in counts else 0
         # תור של היום שכבר עבר נספר ב-past; הכרטיסייה מתייחסת לתור עצמו
         visit_no = past if dt <= datetime.datetime.now(datetime.timezone.utc) else past + 1
+        no_show = ev.get("id") in no_shows
         appts.append({
+            "id": ev.get("id", ""),
             "time": local.strftime("%H:%M"),
             "name": name,
             "treatment": treatment,
             "arrived": name in arrived,
-            "gift": bool(LOYALTY_VISITS) and visit_no > 0 and visit_no % LOYALTY_VISITS == 0,
+            "no_show": no_show,
+            # מתנה מחושבת רק להיום ולהמשך - בתאריך עבר הספירה כבר כוללת ביקורים מאוחרים יותר
+            "gift": (not no_show and today >= real_today and bool(LOYALTY_VISITS)
+                     and visit_no > 0 and visit_no % LOYALTY_VISITS == 0),
             "url": url_for("client_card", name=name),
             "phone_display": format_phone(phone_by_name.get(name, "")),
         })
@@ -1072,7 +1143,40 @@ def api_today():
             "url": card_path_for_phone(c["phone"]),
         })
     return jsonify({"checkins": out_checkins, "appointments": appts,
-                    "date": f"{HEB_DAYS[today.weekday()]} {today.strftime('%d/%m')}"})
+                    "date": f"{HEB_DAYS[today.weekday()]} {today.strftime('%d/%m')}",
+                    "date_iso": today.strftime("%Y-%m-%d"),
+                    "is_today": today == real_today})
+
+
+@app.route("/api/no-show", methods=["POST"])
+@login_required
+def api_no_show():
+    """מסמן תור כ"לא הגיע" (או מבטל סימון). היומן עצמו לא משתנה - הסימון נשמר
+    בלשונית NoShows, והתור לא נספר בהכנסות, בביקורים ובכרטיסייה."""
+    data = request.get_json(silent=True) or {}
+    event_id = str(data.get("event_id", "")).strip()
+    if not event_id:
+        return jsonify({"ok": False, "error": "missing_event"}), 400
+    undo = bool(data.get("undo"))
+    rows = _read_tab_rows(_noshows_rows_cache, NOSHOWS_TAB, NOSHOWS_SHEET_DATA_RANGE, force=True)
+    exists = any(r and r[0] == event_id for r in rows)
+    if undo:
+        if exists:
+            keep = [r for r in rows if not (r and r[0] == event_id)]
+            if PRICES_SHEET_ID:
+                svc = get_sheets_service().spreadsheets().values()
+                svc.clear(spreadsheetId=PRICES_SHEET_ID, range=NOSHOWS_SHEET_DATA_RANGE).execute()
+                if keep:
+                    svc.update(spreadsheetId=PRICES_SHEET_ID, range=f"{NOSHOWS_TAB}!A2",
+                               valueInputOption="RAW", body={"values": keep}).execute()
+            _noshows_rows_cache["rows"] = keep
+    elif not exists:
+        _append_row(_noshows_rows_cache, NOSHOWS_TAB, [
+            event_id, normalize_treatment_name(data.get("name", "")),
+            str(data.get("date", "")), local_now().isoformat(timespec="seconds"),
+        ])
+    _cache["data"] = None  # סטטיסטיקות ההכנסות יחושבו מחדש
+    return jsonify({"ok": True})
 
 
 @app.route("/api/latest-checkin")
