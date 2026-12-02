@@ -31,16 +31,16 @@
   <section class="sec">
     <h2>איך זה עובד</h2>
     <p class="note">רושמים כאן כמה עולה כל חומר. כשממלאים כמות בכרטסת הלקוח (כמות צבע, כמות חמצן, כמות החלקה), הכרטסת מחשבת לבד את עלות החומרים של הביקור ואת הרווח: מחיר הטיפול פחות עלות החומרים.</p>
-    <p class="note"><b>שם החומר צריך להיות זהה לסוג הטיפול בכרטסת:</b> "צבע", "החלקה", "פסים". לשדה "כמות חמצן" משתמשים בחומר "חמצן". אפשר להוסיף עלות נפרדת לכל חברה (למשל צבע של לוריאל וצבע של חברה אחרת). כשאין התאמה לחברה, נלקחת העלות שבלי חברה.</p>
+    <p class="note"><b>שם החומר צריך להיות זהה לסוג הטיפול בכרטסת:</b> "צבע", "החלקה", "פסים". לשדה "כמות חמצן" משתמשים בחומר "חמצן". אפשר להוסיף עלות נפרדת לפי <b>סוג</b> (כמו שנכתב בשדה "סוג הצבע" / "סוג החלקה" בכרטסת) ולפי <b>חברה</b>. הכרטסת בוחרת את ההתאמה הכי מדויקת: חברה וסוג, אחר כך חברה, אחר כך סוג, ואם אין התאמה - העלות הכללית של החומר.</p>
   </section>
 
   <section class="sec">
     <h2>החומרים שלי</h2>
     {% if materials %}
     <div class="tbl"><table>
-      <thead><tr><th>חומר</th><th>חברה</th><th class="num">מחיר</th><th class="num">אריזה</th><th class="num">עלות ליחידה</th><th></th></tr></thead>
+      <thead><tr><th>חומר</th><th>סוג</th><th>חברה</th><th class="num">מחיר</th><th class="num">אריזה</th><th class="num">עלות ליחידה</th><th></th></tr></thead>
       <tbody>{% for m in materials %}
-        <tr><td>{{ m.material }}</td><td class="{{ '' if m.company else 'muted' }}">{{ m.company or 'כל החברות' }}</td>
+        <tr><td>{{ m.material }}</td><td class="{{ '' if m.type else 'muted' }}">{{ m.type or 'כל הסוגים' }}</td><td class="{{ '' if m.company else 'muted' }}">{{ m.company or 'כל החברות' }}</td>
           <td class="num"><bdi dir="ltr">{{ "{:,.2f}".format(m.price).rstrip('0').rstrip('.') }}₪</bdi></td>
           <td class="num">{{ "{:g}".format(m.size) }} {{ m.unit }}</td>
           <td class="num"><bdi dir="ltr">{{ "{:.3f}".format(m.per_unit).rstrip('0').rstrip('.') }}₪</bdi> ל{{ 'גרם' if m.unit in ['גרם', 'ק"ג'] else 'מ"ל' }}</td>
@@ -55,6 +55,7 @@
     <form class="add" method="post">
       <input type="hidden" name="action" value="add">
       <label>חומר<input name="material" id="m_mat" list="mats" required></label>
+      <label>סוג (רשות)<input name="type" placeholder="סוג הצבע / סוג ההחלקה"></label>
       <label>חברה (רשות)<input name="company"></label>
       <label>מחיר אריזה (₪)<input name="price" id="m_price" inputmode="decimal" required></label>
       <label>גודל אריזה<input name="size" id="m_size" inputmode="decimal" required></label>
@@ -62,7 +63,7 @@
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <p class="preview" id="pv"></p>
-    <p class="note">שמירה של אותו חומר ואותה חברה שוב מעדכנת את המחיר. לדוגמה: צבע, 50₪, 100 גרם. חמצן, 40₪, 4 ליטר.</p>
+    <p class="note">שמירה של אותו חומר, סוג וחברה שוב מעדכנת את המחיר. לדוגמה: צבע, 50₪, 100 גרם. חמצן, 40₪, 4 ליטר.</p>
   </section>
 </div>
 <script>

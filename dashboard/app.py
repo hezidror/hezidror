@@ -69,7 +69,7 @@ TAX_SETTINGS_TAB = "TaxSettings"
 TAX_SETTINGS_SHEET_DATA_RANGE = "TaxSettings!A2:B200"
 # עלויות חומרים: מחיר אריזה וגודל אריזה, כדי לחשב עלות חומרים ורווח לכל ביקור.
 MATERIALS_TAB = "Materials"
-MATERIALS_SHEET_DATA_RANGE = "Materials!A2:F300"
+MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -82,7 +82,7 @@ TAB_HEADERS = {
     EXPENSES_TAB: ["Id", "Kind", "Date", "Start", "End", "Description", "Category", "Amount", "Vat", "Note"],
     OTHER_INCOME_TAB: ["Id", "Date", "Category", "Amount", "Note"],
     TAX_SETTINGS_TAB: ["Key", "Value"],
-    MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit"],
+    MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -1754,8 +1754,9 @@ def _rewrite_tab(cache, title, data_range, rows):
 
 
 def _money(v):
-    v = str(v or "").strip().replace(",", "").replace("₪", "")
-    return float(v) if v else None
+    """'1,250' / '600₪' / '1000 גרם' -> מספר. בלי מספר בכלל -> None."""
+    m = re.search(r"-?\d+(?:\.\d+)?", str(v or "").replace(",", ""))
+    return float(m.group(0)) if m else None
 
 
 def load_expenses():
@@ -1962,15 +1963,15 @@ MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים"]
 def load_materials():
     out = []
     for r in _read_tab_rows(_materials_rows_cache, MATERIALS_TAB, MATERIALS_SHEET_DATA_RANGE):
-        r = list(r) + [""] * (6 - len(r))
+        r = list(r) + [""] * (7 - len(r))
         price, size = _num(r[3]), _num(r[4])
         if not r[0] or not r[1] or not price or not size:
             continue
         unit = r[5] if r[5] in MATERIAL_UNITS else "גרם"
         base = size * MATERIAL_UNITS[unit]
-        out.append({"id": r[0], "material": r[1].strip(), "company": r[2].strip(), "price": price,
-                    "size": size, "unit": unit, "per_unit": price / base})
-    return sorted(out, key=lambda m: (m["material"], m["company"]))
+        out.append({"id": r[0], "material": r[1].strip(), "company": r[2].strip(), "type": r[6].strip(),
+                    "price": price, "size": size, "unit": unit, "per_unit": price / base})
+    return sorted(out, key=lambda m: (m["material"], m["company"], m["type"]))
 
 
 _QTY_UNITS = {"g": 1, "gr": 1, "גרם": 1, "ג": 1, "ml": 1, "מל": 1, "מ\"ל": 1, "kg": 1000, "ק\"ג": 1000,
@@ -1985,16 +1986,24 @@ def parse_qty(text):
     return float(m.group(1)) * _QTY_UNITS.get(re.sub(r"[.'׳]", "", m.group(2)), 1)
 
 
-def find_material(materials, name, company):
+def _loose_match(a, b):
+    a, b = (a or "").strip(), (b or "").strip()
+    return bool(a and b and (a in b or b in a))
+
+
+def find_material(materials, name, company, mtype=""):
+    """עדיפות: חברה+סוג, חברה, סוג, כללי (בלי חברה ובלי סוג)."""
     rows = [x for x in materials if x["material"] == name]
     if not rows:
         return None
-    c = (company or "").strip()
-    if c:
-        for x in rows:
-            if x["company"] and (x["company"] in c or c in x["company"]):
-                return x
-    return next((x for x in rows if not x["company"]), rows[0])
+    def score(x):
+        if x["company"] and not _loose_match(x["company"], company):
+            return -1
+        if x["type"] and not _loose_match(x["type"], mtype):
+            return -1
+        return (2 if x["company"] else 0) + (1 if x["type"] else 0)
+    best = max(rows, key=score)
+    return best if score(best) >= 0 else None
 
 
 def materials_cost_by_month(year):
@@ -2011,7 +2020,8 @@ def materials_cost_by_month(year):
         for d in entry.get("details") or []:
             for field, mat in (("amount", entry.get("treatment_type", "")), ("oxidant_amount", "חמצן")):
                 q = parse_qty(d.get(field, ""))
-                m = find_material(materials, mat, d.get("company", "")) if q and mat else None
+                m = (find_material(materials, mat, d.get("company", ""), d.get("type_detail", ""))
+                     if q and mat else None)
                 if m:
                     cost += q * m["per_unit"]
                     used = True
@@ -2034,14 +2044,23 @@ def materials_page():
         else:
             material = normalize_treatment_name(f.get("material", ""))
             company = normalize_treatment_name(f.get("company", ""))
+            mtype = normalize_treatment_name(f.get("type", ""))
             price, size = _money(f.get("price")), _money(f.get("size"))
             unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
+            # אם בגודל האריזה נכתבה יחידה (למשל "4 ליטר"), היא קובעת
+            size_text = f.get("size", "")
+            for word, u in (("ליטר", "ליטר"), ("ק\"ג", "ק\"ג"), ("קג", "ק\"ג"), ("מ\"ל", "מ\"ל"), ("מל", "מ\"ל"), ("גרם", "גרם")):
+                if word in size_text:
+                    unit = u
+                    break
             if not material or not price or not size or price <= 0 or size <= 0:
                 flash("צריך שם חומר, מחיר וגודל אריזה (מספרים חיוביים).")
             else:
-                # אותו חומר + אותה חברה = עדכון המחיר הקיים
-                rows = [r for r in rows if not (len(r) > 2 and r[1].strip() == material and r[2].strip() == company)]
-                rows.append([uuid.uuid4().hex[:10], material, company, price, size, unit])
+                # אותו חומר + חברה + סוג = עדכון המחיר הקיים
+                same = lambda r: (len(r) > 2 and r[1].strip() == material and r[2].strip() == company
+                                  and (r[6].strip() if len(r) > 6 else "") == mtype)
+                rows = [list(r) for r in rows if not same(r)]
+                rows.append([uuid.uuid4().hex[:10], material, company, price, size, unit, mtype])
                 _rewrite_tab(_materials_rows_cache, MATERIALS_TAB, MATERIALS_SHEET_DATA_RANGE, rows)
                 flash("העלות נשמרה.")
         return redirect(url_for("materials_page"))
