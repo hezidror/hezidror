@@ -145,10 +145,20 @@ LEGACY_NOTE_KEY = {"החלקה": "number"}
 LEGACY_NOTE_KEY_DEFAULT = "type_detail"
 
 
+def material_bases(treatment_type):
+    """טיפולים עם חומרים לפי מילת מפתח בשם: "צבע ופן" -> ["צבע"],
+    "פסים וצבע" -> ["פסים", "צבע"] (לפי הסדר בשם), "צבע ללא אמוניה" -> ["צבע"]."""
+    t = treatment_type or ""
+    if t in TREATMENT_FIELD_SETS:
+        return [t]
+    found = [(t.find(k), k) for k in TREATMENT_FIELD_SETS if k in t]
+    return [k for _, k in sorted(found)]
+
+
 def legacy_note_key(treatment_type):
     if treatment_type in LEGACY_NOTE_KEY:
         return LEGACY_NOTE_KEY[treatment_type]
-    if treatment_type in TREATMENT_FIELD_SETS:
+    if material_bases(treatment_type):
         return None
     return LEGACY_NOTE_KEY_DEFAULT
 
@@ -2018,7 +2028,8 @@ def materials_cost_by_month(year):
             continue
         cost, used = 0.0, False
         for d in entry.get("details") or []:
-            for field, mat in (("amount", entry.get("treatment_type", "")), ("oxidant_amount", "חמצן")):
+            bases = material_bases(entry.get("treatment_type", ""))
+            for field, mat in (("amount", bases[0] if bases else ""), ("oxidant_amount", "חמצן")):
                 q = parse_qty(d.get(field, ""))
                 m = (find_material(materials, mat, d.get("company", ""), d.get("type_detail", ""))
                      if q and mat else None)

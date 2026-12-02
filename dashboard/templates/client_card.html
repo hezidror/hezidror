@@ -180,8 +180,19 @@ const FIELD_SETS = {{ field_sets|tojson }};
 const FIELD_SET_DEFAULT = {{ field_set_default|tojson }};
 const MULTI_ROW_TYPES = {{ multi_row_types|tojson }};
 
+// טיפול עם חומרים לפי מילת מפתח בשם: "צבע ופן" -> צבע, "פסים וצבע" -> פסים + צבע
+function materialBases(type) {
+  type = type || "";
+  if (FIELD_SETS[type]) return [type];
+  return Object.keys(FIELD_SETS).filter(k => type.includes(k)).sort((a, b) => type.indexOf(a) - type.indexOf(b));
+}
 function fieldSetFor(type) {
-  return FIELD_SETS[type] || FIELD_SET_DEFAULT;
+  const bases = materialBases(type);
+  if (!bases.length) return FIELD_SET_DEFAULT;
+  // איחוד השדות של כל החומרים בשם; התווית מהחומר הראשון שמגדיר את השדה
+  const seen = {}, out = [];
+  bases.forEach(b => FIELD_SETS[b].forEach(f => { if (!seen[f.key]) { seen[f.key] = 1; out.push(f); } }));
+  return out;
 }
 
 function applyFieldSet(detailRowEl, type) {
@@ -205,7 +216,7 @@ function refreshVisit(date) {
     applyFieldSet(row, type);
   });
   const addBtn = document.querySelector('.add-detail-row[data-date="' + CSS.escape(date) + '"]');
-  if (addBtn) addBtn.style.display = MULTI_ROW_TYPES.includes(type) ? "" : "none";
+  if (addBtn) addBtn.style.display = materialBases(type).some(b => MULTI_ROW_TYPES.includes(b)) ? "" : "none";
 }
 
 document.querySelectorAll(".treatment-type-select").forEach(select => {
@@ -244,7 +255,7 @@ function visitCost(card) {
   card.querySelectorAll(".detail-row").forEach(row => {
     const company = (row.querySelector('input[name="company"]') || {}).value || "";
     const mtype = (row.querySelector('input[name="type_detail"]') || {}).value || "";
-    [["amount", FIELD_MATERIAL.amount || type], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount]].forEach(([field, mat]) => {
+    [["amount", FIELD_MATERIAL.amount || materialBases(type)[0]], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount]].forEach(([field, mat]) => {
       const inp = row.querySelector('input[name="' + field + '"]');
       if (!inp || !mat || inp.closest(".field").style.display === "none") return;
       const q = parseQty(inp.value);
@@ -296,7 +307,9 @@ const sel = (date) => document.querySelector('.treatment-type-select[data-date="
 function previousFor(date) {
   const type = sel(date) ? sel(date).value : "";
   const earlier = VISITS.filter(v => v.date < date && hasDetails(v)).sort((a, b) => b.date.localeCompare(a.date));
-  return (type && earlier.find(v => v.treatment_type === type)) || earlier[0] || null;
+  const base = materialBases(type)[0];
+  return (type && earlier.find(v => v.treatment_type === type))
+      || (base && earlier.find(v => materialBases(v.treatment_type)[0] === base)) || earlier[0] || null;
 }
 function updateCopyButtons() {
   document.querySelectorAll(".copy-prev").forEach(btn => {
