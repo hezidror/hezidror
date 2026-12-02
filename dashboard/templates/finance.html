@@ -207,6 +207,28 @@
   </section>
 
   <!-- תשלומי ספקים לפי קטגוריה -->
+  <!-- עלות חומרים לפי הכרטסות -->
+  <section class="sec" id="materials">
+    <div class="bar"><h2>עלות חומרים</h2><a class="btn-ghost" href="{{ url_for('materials_page') }}">עלויות חומרים</a></div>
+    <p class="note">מחושב מהכמויות שנרשמו בכרטסות הלקוחות (כמות צבע, חמצן, החלקה) לפי המחירים במסך "עלויות חומרים". זה מידע למעקב, לא הוצאה: את הקנייה של החומרים רושמים בהוצאות משתנות.</p>
+    <div class="cards" style="grid-template-columns:repeat(3,1fr)">
+      <div class="c"><small>{{ month_label }}</small><b>{{ money(mat_month.cost) }}</b><small>{{ mat_month.visits }} ביקורים עם חומרים</small></div>
+      <div class="c"><small>ממוצע לביקור</small><b>{{ money(mat_month.cost / mat_month.visits) if mat_month.visits else '—' }}</b><small>החודש</small></div>
+      <div class="c"><small>מתוך ההכנסות (נטו)</small><b>{{ ((mat_month.cost / m.income_net * 100)|round|int ~ '%') if m.income_net else '—' }}</b><small>החודש</small></div>
+    </div>
+    {% if mat_year.visits %}
+    <div class="tbl"><table>
+      <thead><tr><th>חודש</th><th class="num">עלות חומרים</th><th class="num">ביקורים</th><th class="num">ממוצע לביקור</th><th class="num">% מההכנסות</th></tr></thead>
+      <tbody>{% for r in months %}{% set mc = mat_cost[r.ym] %}{% if mc.visits %}
+        <tr{% if r.ym == ym %} style="background:var(--chip)"{% endif %}><td>{{ r.label }}</td><td class="num">{{ money(mc.cost) }}</td><td class="num">{{ mc.visits }}</td>
+          <td class="num">{{ money(mc.cost / mc.visits) }}</td><td class="num">{{ ((mc.cost / r.income_net * 100)|round|int ~ '%') if r.income_net else '—' }}</td></tr>
+      {% endif %}{% endfor %}</tbody>
+      <tfoot><tr><td>סה"כ {{ year }}</td><td class="num">{{ money(mat_year.cost) }}</td><td class="num">{{ mat_year.visits }}</td>
+        <td class="num">{{ money(mat_year.cost / mat_year.visits) }}</td><td class="num">{{ ((mat_year.cost / y.income_net * 100)|round|int ~ '%') if y.income_net else '—' }}</td></tr></tfoot>
+    </table></div>
+    {% endif %}
+  </section>
+
   <section class="sec" id="cats-sum">
     <h2>הוצאות לפי קטגוריה</h2>
     {% set cats = (y.by_cat.keys()|list) %}

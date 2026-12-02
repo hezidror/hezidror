@@ -1853,12 +1853,15 @@ def finance_page():
                       key=lambda e: e["date"], reverse=True)
     other_m = sorted([o for o in other if o["date"].startswith(ym)], key=lambda o: o["date"], reverse=True)
     max_bar = max([max(m["income_all_net"], m["exp_net"]) for m in months] + [1])
+    mat_cost = materials_cost_by_month(year)
     return render_template(
         "finance.html", ym=ym, month_label=f"{HEB_MONTHS[first.month - 1]} {year}", year=year,
         prev_month=prev_m, next_month=next_m, today=today.strftime("%Y-%m-%d"),
         s=s, m=month, months=months, y=year_tot, max_bar=max_bar,
         fixed=fixed, variable=variable, other_m=other_m,
         fixed_month_total=sum(e["amount"] for e in fixed if fin.fixed_applies(e, ym)),
+        mat_cost=mat_cost, mat_month=mat_cost[ym],
+        mat_year={"cost": sum(v["cost"] for v in mat_cost.values()), "visits": sum(v["visits"] for v in mat_cost.values())},
         daily_notax=sum(a["notax"] or 0 for d, a in load_daily_totals().items() if d.startswith(ym)),
         categories=fin.EXPENSE_CATEGORIES, tax_categories=fin.TAX_PAYMENT_CATEGORIES,
         other_categories=fin.OTHER_INCOME_CATEGORIES, setting_labels=fin.SETTING_LABELS,
@@ -1968,6 +1971,54 @@ def load_materials():
         out.append({"id": r[0], "material": r[1].strip(), "company": r[2].strip(), "price": price,
                     "size": size, "unit": unit, "per_unit": price / base})
     return sorted(out, key=lambda m: (m["material"], m["company"]))
+
+
+_QTY_UNITS = {"g": 1, "gr": 1, "גרם": 1, "ג": 1, "ml": 1, "מל": 1, "מ\"ל": 1, "kg": 1000, "ק\"ג": 1000,
+              "קג": 1000, "l": 1000, "lt": 1000, "ליטר": 1000, "ל": 1000}
+
+
+def parse_qty(text):
+    """'40g' / '40 גרם' / '0.5 ליטר' / '40' -> גרם או מ"ל (כמו בכרטסת)."""
+    m = re.search(r"(\d+(?:\.\d+)?)\s*([^\d\s.]*)", str(text or "").strip().lower().replace(",", "."))
+    if not m:
+        return 0.0
+    return float(m.group(1)) * _QTY_UNITS.get(re.sub(r"[.'׳]", "", m.group(2)), 1)
+
+
+def find_material(materials, name, company):
+    rows = [x for x in materials if x["material"] == name]
+    if not rows:
+        return None
+    c = (company or "").strip()
+    if c:
+        for x in rows:
+            if x["company"] and (x["company"] in c or c in x["company"]):
+                return x
+    return next((x for x in rows if not x["company"]), rows[0])
+
+
+def materials_cost_by_month(year):
+    """חודש -> {"cost", "visits"}: עלות החומרים לפי הכמויות שנרשמו בכרטסות."""
+    materials = load_materials()
+    out = {f"{year}-{m:02d}": {"cost": 0.0, "visits": 0} for m in range(1, 13)}
+    if not materials:
+        return out
+    for (client, date), entry in load_client_notes().items():
+        ym = date[:7]
+        if ym not in out:
+            continue
+        cost, used = 0.0, False
+        for d in entry.get("details") or []:
+            for field, mat in (("amount", entry.get("treatment_type", "")), ("oxidant_amount", "חמצן")):
+                q = parse_qty(d.get(field, ""))
+                m = find_material(materials, mat, d.get("company", "")) if q and mat else None
+                if m:
+                    cost += q * m["per_unit"]
+                    used = True
+        if used:
+            out[ym]["cost"] += cost
+            out[ym]["visits"] += 1
+    return out
 
 
 @app.route("/app/materials", methods=["GET", "POST"])

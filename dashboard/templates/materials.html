@@ -54,10 +54,10 @@
     <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
     <form class="add" method="post">
       <input type="hidden" name="action" value="add">
-      <label>חומר<input name="material" id="m_mat" list="mats" placeholder="צבע" required></label>
-      <label>חברה (רשות)<input name="company" placeholder="לוריאל"></label>
-      <label>מחיר אריזה (₪)<input name="price" id="m_price" inputmode="decimal" placeholder="50" required></label>
-      <label>גודל אריזה<input name="size" id="m_size" inputmode="decimal" placeholder="100" required></label>
+      <label>חומר<input name="material" id="m_mat" list="mats" required></label>
+      <label>חברה (רשות)<input name="company"></label>
+      <label>מחיר אריזה (₪)<input name="price" id="m_price" inputmode="decimal" required></label>
+      <label>גודל אריזה<input name="size" id="m_size" inputmode="decimal" required></label>
       <label>יחידה<select name="unit" id="m_unit">{% for u in units %}<option>{{ u }}</option>{% endfor %}</select></label>
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
