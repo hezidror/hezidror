@@ -67,6 +67,9 @@ OTHER_INCOME_TAB = "OtherIncome"
 OTHER_INCOME_SHEET_DATA_RANGE = "OtherIncome!A2:E5000"
 TAX_SETTINGS_TAB = "TaxSettings"
 TAX_SETTINGS_SHEET_DATA_RANGE = "TaxSettings!A2:B200"
+# עלויות חומרים: מחיר אריזה וגודל אריזה, כדי לחשב עלות חומרים ורווח לכל ביקור.
+MATERIALS_TAB = "Materials"
+MATERIALS_SHEET_DATA_RANGE = "Materials!A2:F300"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -79,6 +82,7 @@ TAB_HEADERS = {
     EXPENSES_TAB: ["Id", "Kind", "Date", "Start", "End", "Description", "Category", "Amount", "Vat", "Note"],
     OTHER_INCOME_TAB: ["Id", "Date", "Category", "Amount", "Note"],
     TAX_SETTINGS_TAB: ["Key", "Value"],
+    MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -199,6 +203,7 @@ _daily_rows_cache = {"rows": None, "fetched_at": None}
 _expenses_rows_cache = {"rows": None, "fetched_at": None}
 _other_income_rows_cache = {"rows": None, "fetched_at": None}
 _tax_settings_rows_cache = {"rows": None, "fetched_at": None}
+_materials_rows_cache = {"rows": None, "fetched_at": None}
 _ensured_tabs = set()
 CACHE_TTL_SECONDS = 300
 
@@ -949,6 +954,8 @@ def client_card(name):
         history=history,
         treatment_types=sorted(prices.keys()),
         field_sets=TREATMENT_FIELD_SETS,
+        materials=load_materials(),
+        amount_material=AMOUNT_FIELD_MATERIAL,
         field_set_default=TREATMENT_FIELD_SET_DEFAULT,
         multi_row_types=sorted(MULTI_ROW_TREATMENT_TYPES),
         sheet_configured=bool(PRICES_SHEET_ID),
@@ -1936,6 +1943,59 @@ def finance_save():
         flash(msg if any("֐" <= ch <= "׿" for ch in msg) else "הנתונים לא תקינים. בדקו תאריך וסכום.")
     anchor = f.get("anchor", "")
     return redirect(url_for("finance_page", month=back) + (f"#{anchor}" if anchor else ""))
+
+
+# ---------------------------------------------------------------------------
+# עלויות חומרים
+# ---------------------------------------------------------------------------
+
+# יחידות: הכל מומר לגרם / מ"ל (ליטר וק"ג = 1000)
+MATERIAL_UNITS = {"גרם": 1, "מ\"ל": 1, "ק\"ג": 1000, "ליטר": 1000}
+# איזה חומר נמדד בכל שדה כמות בכרטסת: "amount" לפי סוג הטיפול, "oxidant_amount" = חמצן
+AMOUNT_FIELD_MATERIAL = {"oxidant_amount": "חמצן"}
+MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים"]
+
+
+def load_materials():
+    out = []
+    for r in _read_tab_rows(_materials_rows_cache, MATERIALS_TAB, MATERIALS_SHEET_DATA_RANGE):
+        r = list(r) + [""] * (6 - len(r))
+        price, size = _num(r[3]), _num(r[4])
+        if not r[0] or not r[1] or not price or not size:
+            continue
+        unit = r[5] if r[5] in MATERIAL_UNITS else "גרם"
+        base = size * MATERIAL_UNITS[unit]
+        out.append({"id": r[0], "material": r[1].strip(), "company": r[2].strip(), "price": price,
+                    "size": size, "unit": unit, "per_unit": price / base})
+    return sorted(out, key=lambda m: (m["material"], m["company"]))
+
+
+@app.route("/app/materials", methods=["GET", "POST"])
+@login_required
+def materials_page():
+    if request.method == "POST":
+        f = request.form
+        rows = _read_tab_rows(_materials_rows_cache, MATERIALS_TAB, MATERIALS_SHEET_DATA_RANGE, force=True)
+        if f.get("action") == "delete":
+            _rewrite_tab(_materials_rows_cache, MATERIALS_TAB, MATERIALS_SHEET_DATA_RANGE,
+                         [r for r in rows if r and r[0] != f.get("id")])
+            flash("החומר נמחק.")
+        else:
+            material = normalize_treatment_name(f.get("material", ""))
+            company = normalize_treatment_name(f.get("company", ""))
+            price, size = _money(f.get("price")), _money(f.get("size"))
+            unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
+            if not material or not price or not size or price <= 0 or size <= 0:
+                flash("צריך שם חומר, מחיר וגודל אריזה (מספרים חיוביים).")
+            else:
+                # אותו חומר + אותה חברה = עדכון המחיר הקיים
+                rows = [r for r in rows if not (len(r) > 2 and r[1].strip() == material and r[2].strip() == company)]
+                rows.append([uuid.uuid4().hex[:10], material, company, price, size, unit])
+                _rewrite_tab(_materials_rows_cache, MATERIALS_TAB, MATERIALS_SHEET_DATA_RANGE, rows)
+                flash("העלות נשמרה.")
+        return redirect(url_for("materials_page"))
+    return render_template("materials.html", materials=load_materials(), units=list(MATERIAL_UNITS),
+                           suggestions=MATERIAL_SUGGESTIONS)
 
 
 @app.route("/poster")

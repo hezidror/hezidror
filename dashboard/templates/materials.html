@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}עלויות חומרים - חזי מספרה{% endblock %}
+{% block head %}
+<style>
+  .wrap { max-width: 760px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 18px; }
+  .wrap h2 { font-family: var(--font-head); margin: 0; font-size: 20px; }
+  .sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .note { color: var(--muted); font-size: 14px; margin: 0; }
+  .tbl { overflow-x: auto; }
+  table { font-variant-numeric: tabular-nums; }
+  td.num, th.num { text-align: left; white-space: nowrap; }
+  form.add { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; padding: 12px; background: var(--surface); border-radius: 12px; }
+  form.add label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); min-width: 0; }
+  form.add input, form.add select { padding: 9px 10px; border-radius: 8px; font-size: 15px; width: 100%; }
+  .rowbtn { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); padding: 4px 8px; cursor: pointer; font-size: 12px; }
+  .rowbtn:hover { color: var(--danger); border-color: var(--danger); }
+  .preview { color: var(--accent); font-weight: 700; font-size: 14px; }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1>עלויות חומרים</h1>
+  <nav>
+    <a href="{{ url_for('app_home') }}">אפליקציה</a>
+    <a href="{{ url_for('finance_page') }}">כספים</a>
+  </nav>
+</header>
+<div class="wrap">
+  {% with messages = get_flashed_messages() %}{% for msg in messages %}<div class="flash">{{ msg }}</div>{% endfor %}{% endwith %}
+
+  <section class="sec">
+    <h2>איך זה עובד</h2>
+    <p class="note">רושמים כאן כמה עולה כל חומר. כשממלאים כמות בכרטסת הלקוח (כמות צבע, כמות חמצן, כמות החלקה), הכרטסת מחשבת לבד את עלות החומרים של הביקור ואת הרווח: מחיר הטיפול פחות עלות החומרים.</p>
+    <p class="note"><b>שם החומר צריך להיות זהה לסוג הטיפול בכרטסת:</b> "צבע", "החלקה", "פסים". לשדה "כמות חמצן" משתמשים בחומר "חמצן". אפשר להוסיף עלות נפרדת לכל חברה (למשל צבע של לוריאל וצבע של חברה אחרת). כשאין התאמה לחברה, נלקחת העלות שבלי חברה.</p>
+  </section>
+
+  <section class="sec">
+    <h2>החומרים שלי</h2>
+    {% if materials %}
+    <div class="tbl"><table>
+      <thead><tr><th>חומר</th><th>חברה</th><th class="num">מחיר</th><th class="num">אריזה</th><th class="num">עלות ליחידה</th><th></th></tr></thead>
+      <tbody>{% for m in materials %}
+        <tr><td>{{ m.material }}</td><td class="{{ '' if m.company else 'muted' }}">{{ m.company or 'כל החברות' }}</td>
+          <td class="num"><bdi dir="ltr">{{ "{:,.2f}".format(m.price).rstrip('0').rstrip('.') }}₪</bdi></td>
+          <td class="num">{{ "{:g}".format(m.size) }} {{ m.unit }}</td>
+          <td class="num"><bdi dir="ltr">{{ "{:.3f}".format(m.per_unit).rstrip('0').rstrip('.') }}₪</bdi> ל{{ 'גרם' if m.unit in ['גרם', 'ק"ג'] else 'מ"ל' }}</td>
+          <td><form method="post" style="margin:0"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ m.id }}"><button class="rowbtn" onclick="return confirmDel(this)">מחיקה</button></form></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}
+    <p class="note">עוד לא נרשמו חומרים. התחילו מהצבע והחמצן.</p>
+    {% endif %}
+
+    <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
+    <form class="add" method="post">
+      <input type="hidden" name="action" value="add">
+      <label>חומר<input name="material" id="m_mat" list="mats" placeholder="צבע" required></label>
+      <label>חברה (רשות)<input name="company" placeholder="לוריאל"></label>
+      <label>מחיר אריזה (₪)<input name="price" id="m_price" inputmode="decimal" placeholder="50" required></label>
+      <label>גודל אריזה<input name="size" id="m_size" inputmode="decimal" placeholder="100" required></label>
+      <label>יחידה<select name="unit" id="m_unit">{% for u in units %}<option>{{ u }}</option>{% endfor %}</select></label>
+      <button class="btn-gold" type="submit">💾 שמירה</button>
+    </form>
+    <p class="preview" id="pv"></p>
+    <p class="note">שמירה של אותו חומר ואותה חברה שוב מעדכנת את המחיר. לדוגמה: צבע, 50₪, 100 גרם. חמצן, 40₪, 4 ליטר.</p>
+  </section>
+</div>
+<script>
+function confirmDel(btn) {
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = "1"; const t = btn.textContent; btn.textContent = "לאשר?";
+  setTimeout(() => { delete btn.dataset.armed; btn.textContent = t; }, 3500);
+  return false;
+}
+(function () {
+  const F = { "גרם": 1, 'מ"ל': 1, 'ק"ג': 1000, "ליטר": 1000 };
+  const p = document.getElementById("m_price"), s = document.getElementById("m_size"), u = document.getElementById("m_unit"), pv = document.getElementById("pv");
+  const n = (el) => parseFloat(String(el.value).replace(/[,₪\s]/g, "")) || 0;
+  function upd() {
+    const base = n(s) * (F[u.value] || 1);
+    if (!n(p) || !base) { pv.textContent = ""; return; }
+    const per = n(p) / base, small = u.value === "גרם" || u.value === 'ק"ג' ? "גרם" : 'מ"ל';
+    pv.textContent = "= " + per.toLocaleString("he-IL", { maximumFractionDigits: 3 }) + "₪ ל" + small + " · " + (per * 10).toLocaleString("he-IL", { maximumFractionDigits: 2 }) + "₪ ל-10 " + small;
+  }
+  [p, s, u].forEach(el => el.addEventListener("input", upd));
+})();
+</script>
+{% endblock %}

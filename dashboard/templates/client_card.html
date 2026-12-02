@@ -5,6 +5,7 @@
   <h1>{{ name }}</h1>
   <nav>
     <a href="{{ url_for('app_home') }}">אפליקציה</a>
+    <a href="{{ url_for('materials_page') }}">עלויות חומרים</a>
     <a href="{{ url_for('clients_list') }}">לקוחות</a>
     <a href="{{ url_for('dashboard') }}">לדשבורד</a>
     <a href="{{ url_for('logout') }}">התנתקות</a>
@@ -41,6 +42,7 @@
       </details>
     </div>
 
+    <div class="cost-sum" id="costSum" hidden></div>
     {% if loyalty %}
     <div class="punch">
       <div class="punch-label">
@@ -140,6 +142,7 @@
               style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--chip); cursor:pointer; font-size:13px;">
         + הוסף שורה
       </button>
+      <div class="cost-line" data-date="{{ row.date }}" hidden></div>
       <label class="visit-note">
         <span class="muted">הערה לביקור</span>
         <input type="hidden" name="note_date" value="{{ row.date }}">
@@ -157,6 +160,12 @@
 <footer>השדות הידניים נשמרים בגיליון נפרד - היומן עצמו נשאר read-only, כלום לא נכתב אליו.</footer>
 
 <style>
+  .cost-line { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: var(--surface); font-size: 14px; display: flex; gap: 14px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  .cost-line b { font-weight: 800; }
+  .cost-line .pos { color: var(--ok); }
+  .cost-line .neg { color: var(--danger); }
+  .cost-line .miss { color: var(--muted); font-size: 12px; flex-basis: 100%; }
+  .cost-sum { display: flex; gap: 14px; flex-wrap: wrap; font-size: 15px; font-variant-numeric: tabular-nums; }
   .price-box { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 6px; }
   .price-box input[name="visit_price"] { width: 72px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; text-align: center; }
   .price-box input[name="visit_price"]::placeholder { color: var(--muted); font-weight: 400; }
@@ -203,6 +212,72 @@ document.querySelectorAll(".treatment-type-select").forEach(select => {
   select.addEventListener("change", () => refreshVisit(select.dataset.date));
   refreshVisit(select.dataset.date);
 });
+
+// ---- עלות חומרים ורווח לכל ביקור (לפי מסך "עלויות חומרים") ----
+const MATERIALS = {{ materials|tojson }};
+const FIELD_MATERIAL = {{ amount_material|tojson }};
+const UNIT_F = { "g": 1, "gr": 1, "גרם": 1, "ג": 1, "ml": 1, "מל": 1, "מ\"ל": 1, "kg": 1000, "ק\"ג": 1000, "קג": 1000, "l": 1000, "ליטר": 1000, "ל": 1000, "lt": 1000 };
+// "40g", "40 גרם", "0.5 ליטר", "40" -> גרם/מ"ל
+function parseQty(text) {
+  const t = String(text || "").trim().toLowerCase().replace(",", ".");
+  const m = t.match(/(\d+(?:\.\d+)?)\s*([^\d\s.]*)/);
+  if (!m) return 0;
+  const unit = m[2].replace(/[.'׳]/g, "");
+  return parseFloat(m[1]) * (UNIT_F[unit] || 1);
+}
+function findMaterial(name, company) {
+  const rows = MATERIALS.filter(x => x.material === name);
+  if (!rows.length) return null;
+  const c = String(company || "").trim();
+  return (c && rows.find(x => x.company && (c.includes(x.company) || x.company.includes(c)))) || rows.find(x => !x.company) || rows[0];
+}
+const money = (v) => (v < 0 ? "−" : "") + Math.abs(v).toLocaleString("he-IL", { maximumFractionDigits: v && Math.abs(v) < 100 ? 1 : 0 }) + "₪";
+function visitCost(card) {
+  const date = card.dataset.date, s = sel(date), type = s ? s.value : "";
+  let cost = 0, used = 0; const missing = new Set();
+  card.querySelectorAll(".detail-row").forEach(row => {
+    const company = (row.querySelector('input[name="company"]') || {}).value || "";
+    [["amount", FIELD_MATERIAL.amount || type], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount]].forEach(([field, mat]) => {
+      const inp = row.querySelector('input[name="' + field + '"]');
+      if (!inp || !mat || inp.closest(".field").style.display === "none") return;
+      const q = parseQty(inp.value);
+      if (!q) return;
+      const m = findMaterial(mat, company);
+      if (!m) { missing.add(mat); return; }
+      cost += q * m.per_unit; used++;
+    });
+  });
+  const priceInp = card.querySelector('input[name="visit_price"]');
+  const price = priceInp ? (parseFloat((priceInp.value || priceInp.placeholder || "").replace(/[,₪\s]/g, "")) || 0) : 0;
+  return { cost, used, missing: [...missing], price, hasPrice: !!priceInp };
+}
+function updateCosts() {
+  let totCost = 0, totProfit = 0, visits = 0;
+  document.querySelectorAll(".visit-card").forEach(card => {
+    const line = card.querySelector(".cost-line");
+    if (!line) return;
+    const r = visitCost(card);
+    if (!r.used && !r.missing.length) { line.hidden = true; return; }
+    let html = "<span>עלות חומרים <b>" + money(r.cost) + "</b></span>";
+    if (r.hasPrice && r.price) {
+      const profit = r.price - r.cost;
+      html += "<span>רווח <b class='" + (profit >= 0 ? "pos" : "neg") + "'>" + money(profit) + "</b></span>";
+      html += "<span class='muted'>(" + Math.round(r.cost / r.price * 100) + "% מהמחיר)</span>";
+      totProfit += profit;
+    }
+    if (r.missing.length) html += "<span class='miss'>אין עלות ל: " + r.missing.join(", ") + ". <a href='{{ url_for('materials_page') }}'>הוספה בעלויות חומרים</a></span>";
+    line.innerHTML = html; line.hidden = false;
+    if (r.used) { totCost += r.cost; visits++; }
+  });
+  const sum = document.getElementById("costSum");
+  if (sum) {
+    sum.hidden = !visits;
+    sum.innerHTML = "<span class='muted'>חומרים ב-" + visits + " ביקורים:</span><span>עלות <b>" + money(totCost) + "</b></span><span>רווח <b>" + money(totProfit) + "</b></span>";
+  }
+}
+document.addEventListener("input", (e) => { if (e.target.closest(".visit-card")) updateCosts(); });
+document.addEventListener("change", (e) => { if (e.target.closest(".visit-card")) setTimeout(updateCosts, 0); });
+document.addEventListener("click", (e) => { if (e.target.closest(".copy-prev, .add-detail-row")) setTimeout(updateCosts, 0); });
 
 // ---- "מלא כמו הביקור הקודם": מעתיק סוג טיפול ושורות חומרים מביקור קודם ----
 const VISITS = {{ history|tojson }};
@@ -261,5 +336,6 @@ document.querySelectorAll(".add-detail-row").forEach(btn => {
     applyFieldSet(clone, select ? select.value : "");
   });
 });
+updateCosts();
 </script>
 {% endblock %}
