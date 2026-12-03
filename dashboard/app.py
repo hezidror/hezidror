@@ -137,6 +137,14 @@ TREATMENT_FIELD_SETS = {
         {"key": "type_detail", "label": "סוג החלקה"},
         {"key": "amount", "label": "כמות"},
     ],
+    "שטיפה": [
+        {"key": "company", "label": "חברה"},
+        {"key": "type_detail", "label": "סוג השטיפה"},
+        {"key": "number", "label": "מספר / גוון"},
+        {"key": "amount", "label": "כמות שטיפה"},
+        {"key": "oxidant_type", "label": "סוג חמצן"},
+        {"key": "oxidant_amount", "label": "כמות חמצן"},
+    ],
     "פסים": [
         {"key": "amount", "label": "כמות החומר"},
         {"key": "oxidant_type", "label": "סוג חמצן"},
@@ -156,7 +164,13 @@ def material_bases(treatment_type):
     t = treatment_type or ""
     if t in TREATMENT_FIELD_SETS:
         return [t]
-    found = [(t.find(k), k) for k in TREATMENT_FIELD_SETS if k in t]
+    found = []
+    for k in TREATMENT_FIELD_SETS:
+        # גם צורת הסמיכות: "שטיפת צבע", "החלקת קרטין"
+        forms = [k] + ([k[:-1] + "ת"] if k.endswith("ה") else [])
+        pos = [t.find(f) for f in forms if f in t]
+        if pos:
+            found.append((min(pos), k))
     return [k for _, k in sorted(found)]
 
 
@@ -179,7 +193,7 @@ def visit_note_for(entry):
     return " · ".join(vals)
 # סוגי טיפול שמאפשרים כמה שורות פרטים (כפתור "הוסף שורה") - צבע (ערבוב של
 # כמה מספרי צבע באותו ביקור) והחלקה (למשל שלב ראשון ושני עם סוג/כמות שונים).
-MULTI_ROW_TREATMENT_TYPES = {"צבע", "החלקה"}
+MULTI_ROW_TREATMENT_TYPES = {"צבע", "החלקה", "שטיפה"}
 
 # שמות הצבעים כפי שהם מוצגים בבורר הצבעים של Google Calendar (עברית ואנגלית),
 # ממופים ל-colorId שה-API מחזיר על כל אירוע. עמודה שלישית (C) בגיליון המחירון
@@ -1978,7 +1992,7 @@ def finance_save():
 MATERIAL_UNITS = {"גרם": 1, "מ\"ל": 1, "ק\"ג": 1000, "ליטר": 1000}
 # איזה חומר נמדד בכל שדה כמות בכרטסת: "amount" לפי סוג הטיפול, "oxidant_amount" = חמצן
 AMOUNT_FIELD_MATERIAL = {"oxidant_amount": "חמצן"}
-MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים"]
+MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים", "שטיפה"]
 
 
 def load_materials():
@@ -2335,10 +2349,12 @@ def inventory_page():
         return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", "")))
     # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
     # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
-    kind = "noammonia" if request.args.get("kind") == "noammonia" else ""
+    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse") else ""
     every = inventory_status()
     is_na = lambda it: "אמוניה" in (it.get("type") or "")
-    all_items = [it for it in every if is_na(it) == (kind == "noammonia")]
+    is_rinse = lambda it: it["material"] == "שטיפה" or "שטיפה" in (it.get("type") or "")
+    kind_of = lambda it: "rinse" if is_rinse(it) else ("noammonia" if is_na(it) else "")
+    all_items = [it for it in every if kind_of(it) == kind]
     # לשונית לכל חברה: מציגים רק את הפריטים של החברה שנבחרה
     tabs = {}
     for it in all_items:
@@ -2355,8 +2371,9 @@ def inventory_page():
     return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
                            tabs=tabs, company=company, total=len(all_items), kind=kind,
-                           na_count=sum(1 for it in every if is_na(it)),
-                           reg_count=sum(1 for it in every if not is_na(it)),
+                           na_count=sum(1 for it in every if kind_of(it) == "noammonia"),
+                           rinse_count=sum(1 for it in every if kind_of(it) == "rinse"),
+                           reg_count=sum(1 for it in every if kind_of(it) == ""),
                            low_count=sum(1 for it in items if it["low"]))
 
 

@@ -185,7 +185,9 @@ const MULTI_ROW_TYPES = {{ multi_row_types|tojson }};
 function materialBases(type) {
   type = type || "";
   if (FIELD_SETS[type]) return [type];
-  return Object.keys(FIELD_SETS).filter(k => type.includes(k)).sort((a, b) => type.indexOf(a) - type.indexOf(b));
+  const pos = (k) => { const forms = [k].concat(k.endsWith("ה") ? [k.slice(0, -1) + "ת"] : []);
+    const p = forms.map(f => type.indexOf(f)).filter(i => i >= 0); return p.length ? Math.min(...p) : -1; };
+  return Object.keys(FIELD_SETS).filter(k => pos(k) >= 0).sort((a, b) => pos(a) - pos(b));
 }
 function fieldSetFor(type) {
   const bases = materialBases(type);
