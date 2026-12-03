@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}מלאי - חזי מספרה{% endblock %}
+{% macro qty(v) -%}{{ "{:,.1f}".format(v).rstrip('0').rstrip('.') if v == v|round(1) else "{:,.1f}".format(v) }}{%- endmacro %}
+{% block head %}
+<style>
+  .wrap { max-width: 900px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 18px; }
+  .wrap h2 { font-family: var(--font-head); margin: 0; font-size: 20px; }
+  .sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .note { color: var(--muted); font-size: 14px; margin: 0; }
+  .alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 12px; padding: 10px 14px; font-weight: 700; }
+  .search { padding: 12px 14px; border-radius: 12px; font-size: 17px; width: 100%; }
+  .items { display: flex; flex-direction: column; gap: 8px; }
+  .item { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  .item.low { border-color: var(--danger); }
+  .item summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 12px 14px; }
+  .item summary::-webkit-details-marker { display: none; }
+  .item .name { font-weight: 800; font-size: 17px; min-width: 0; overflow-wrap: anywhere; }
+  .item .sub { color: var(--muted); font-size: 13px; }
+  .item .left { grid-row: span 2; text-align: center; font-variant-numeric: tabular-nums; }
+  .item .left b { display: block; font-size: 24px; color: var(--accent); line-height: 1.1; }
+  .item.low .left b { color: var(--danger); }
+  .item .left small { color: var(--muted); font-size: 12px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--chip); overflow: hidden; grid-column: span 2; }
+  .bar i { display: block; height: 100%; background: var(--gold-grad); }
+  .item.low .bar i { background: var(--danger); }
+  .body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  .acts form { display: flex; gap: 6px; align-items: end; margin: 0; }
+  .acts label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  .acts input { width: 90px; padding: 8px; border-radius: 8px; font-size: 15px; }
+  .small { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; font-weight: 700; font-size: 13px; }
+  .small.danger:hover { color: var(--danger); border-color: var(--danger); }
+  .uses { font-size: 13px; color: var(--muted); max-height: 160px; overflow: auto; }
+  .uses div { display: flex; gap: 10px; }
+  .uses span:first-child { font-variant-numeric: tabular-nums; min-width: 4.5em; }
+  form.add { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: end; padding: 12px; background: var(--surface); border-radius: 12px; }
+  form.add label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); min-width: 0; }
+  form.add input, form.add select { padding: 9px 10px; border-radius: 8px; font-size: 15px; width: 100%; }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1>מלאי</h1>
+  <nav>
+    <a href="{{ url_for('app_home') }}">אפליקציה</a>
+    <a href="{{ url_for('materials_page') }}">עלויות חומרים</a>
+    <a href="{{ url_for('finance_page') }}">כספים</a>
+  </nav>
+</header>
+<div class="wrap">
+  {% with messages = get_flashed_messages() %}{% for msg in messages %}<div class="flash">{{ msg }}</div>{% endfor %}{% endwith %}
+  {% if low_count %}<div class="alert">⚠️ {{ low_count }} פריטים הגיעו לכמות המינימום ואפשר להזמין</div>{% endif %}
+
+  <section class="sec">
+    <h2>מה יש במספרה</h2>
+    <p class="note">כל שימוש שנרשם בכרטסת לקוח (חברה, מספר צבע וכמות) יורד לבד מהמלאי. השימוש נספר מתאריך הספירה האחרונה של הפריט.</p>
+    {% if items %}
+    <input class="search" id="q" type="search" placeholder="חיפוש: חברה, מספר צבע, חומר" value="{{ q }}" aria-label="חיפוש במלאי">
+    <div class="items" id="items">
+      {% for it in items %}
+      {% set pct = (it.left / it.units * 100) if it.units else 0 %}
+      <details class="item{{ ' low' if it.low else '' }}" data-s="{{ (it.material ~ ' ' ~ it.company ~ ' ' ~ it.number)|lower }}">
+        <summary>
+          <span class="name">{{ it.material }}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
+          <span class="left"><b>{{ qty(it.left) }}</b><small>אריזות</small></span>
+          <span class="sub">אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}</span>
+          <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
+        </summary>
+        <div class="body">
+          <div class="acts">
+            <form method="post"><input type="hidden" name="action" value="add_units"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep">
+              <label>קניתי עוד<input name="units" inputmode="decimal" placeholder="אריזות" required></label><button class="small" type="submit">➕ הוספה</button></form>
+            <form method="post"><input type="hidden" name="action" value="count"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep">
+              <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="יש עכשיו" required></label><button class="small" type="submit">✔ עדכון</button></form>
+            <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}">
+              <button class="small danger" type="submit" onclick="return confirmDel(this)">מחיקה</button></form>
+          </div>
+          {% if it.uses %}
+          <div class="uses">
+            {% for u in it.uses[:30] %}<div><span>{{ u.date[8:10] }}/{{ u.date[5:7] }}</span><span>{{ u.client }}</span><span>{{ qty(u.qty) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}</span></div>{% endfor %}
+          </div>
+          {% else %}<p class="note">עוד לא נרשם שימוש מאז הספירה.</p>{% endif %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+    <p class="note" id="noRes" hidden>לא נמצא פריט כזה.</p>
+    {% else %}
+    <p class="note">המלאי ריק. הוסיפו את החומרים שיש במספרה בטופס למטה.</p>
+    {% endif %}
+  </section>
+
+  <section class="sec">
+    <h2>הוספת פריט למלאי</h2>
+    <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
+    <form class="add" method="post">
+      <input type="hidden" name="action" value="add">
+      <label>חומר<input name="material" list="mats" required></label>
+      <label>חברה<input name="company"></label>
+      <label>מספר צבע / סוג<input name="number"></label>
+      <label>כמות אריזות<input name="units" inputmode="decimal" required></label>
+      <label>גודל אריזה<input name="size" inputmode="decimal" required></label>
+      <label>יחידה<select name="unit">{% for u in units %}<option>{{ u }}</option>{% endfor %}</select></label>
+      <label>התראה מתחת ל (רשות)<input name="min" inputmode="decimal"></label>
+      <button class="btn-gold" type="submit">💾 שמירה</button>
+    </form>
+    <p class="note"><b>חומר</b> כמו בכרטסת: "צבע", "החלקה", "פסים", "חמצן". <b>מספר צבע</b> כמו שנרשם בכרטסת בשדה "מספר צבע" (6/00, 6.00 ו-600 נחשבים אותו מספר). לחמצן, ב"סוג" כותבים את סוג החמצן כמו בכרטסת (למשל 20vol). פריט בלי חברה או בלי מספר תופס את כל השימושים בחומר הזה.</p>
+    <p class="note"><b>קניתי עוד</b> מוסיף אריזות למה שנשאר. <b>ספירה מחדש</b> קובע כמה יש עכשיו, והשימוש נספר מהיום. שמירה של אותו חומר, חברה ומספר שוב מחליפה את הפריט.</p>
+  </section>
+</div>
+<script>
+function confirmDel(btn) {
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = "1"; const t = btn.textContent; btn.textContent = "לאשר?";
+  setTimeout(() => { delete btn.dataset.armed; btn.textContent = t; }, 3500);
+  return false;
+}
+(function () {
+  const q = document.getElementById("q"); if (!q) return;
+  const items = [...document.querySelectorAll("#items .item")], none = document.getElementById("noRes");
+  const norm = (v) => String(v || "").toLowerCase().replace(/[\s/.\-_,]/g, "");
+  function apply() {
+    const v = norm(q.value); let shown = 0;
+    items.forEach(el => { const ok = !v || norm(el.dataset.s).includes(v); el.hidden = !ok; if (ok) shown++; });
+    none.hidden = shown > 0;
+    document.querySelectorAll(".qkeep").forEach(i => i.value = q.value);
+  }
+  q.addEventListener("input", apply); apply();
+})();
+</script>
+{% endblock %}

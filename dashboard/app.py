@@ -70,6 +70,9 @@ TAX_SETTINGS_SHEET_DATA_RANGE = "TaxSettings!A2:B200"
 # עלויות חומרים: מחיר אריזה וגודל אריזה, כדי לחשב עלות חומרים ורווח לכל ביקור.
 MATERIALS_TAB = "Materials"
 MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
+# מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
+INVENTORY_TAB = "Inventory"
+INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:J1000"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -83,6 +86,8 @@ TAB_HEADERS = {
     OTHER_INCOME_TAB: ["Id", "Date", "Category", "Amount", "Note"],
     TAX_SETTINGS_TAB: ["Key", "Value"],
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
+    INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
+                    "UsedAtCount"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -214,6 +219,7 @@ _expenses_rows_cache = {"rows": None, "fetched_at": None}
 _other_income_rows_cache = {"rows": None, "fetched_at": None}
 _tax_settings_rows_cache = {"rows": None, "fetched_at": None}
 _materials_rows_cache = {"rows": None, "fetched_at": None}
+_inventory_rows_cache = {"rows": None, "fetched_at": None}
 _ensured_tabs = set()
 CACHE_TTL_SECONDS = 300
 
@@ -1199,7 +1205,11 @@ def app_home():
             "last": last.astimezone(LOCAL_TZ).strftime("%d/%m/%y") if last else "",
             "url": url_for("client_card", name=n),
         })
-    return render_template("app.html", directory=directory, loyalty_total=LOYALTY_VISITS,
+    try:
+        low_stock = [it for it in inventory_status() if it["low"]]
+    except Exception:
+        low_stock = []
+    return render_template("app.html", directory=directory, loyalty_total=LOYALTY_VISITS, low_stock=low_stock,
                            has_checkin=bool(CHECKIN_SECRET), poster_ready=bool(BUSINESS_WHATSAPP))
 
 
@@ -2077,6 +2087,148 @@ def materials_page():
         return redirect(url_for("materials_page"))
     return render_template("materials.html", materials=load_materials(), units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS)
+
+
+# ---------------------------------------------------------------------------
+# מלאי חומרים
+# ---------------------------------------------------------------------------
+
+def norm_code(v):
+    """'6/00', '6.00', '6-00', ' 6 / 00 ' -> '600' (להשוואת מספרי צבע)."""
+    return re.sub(r"[\s/.\-_,]", "", str(v or "")).lower()
+
+
+def load_inventory():
+    out = []
+    for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
+        r = list(r) + [""] * (10 - len(r))
+        units, size = _num(r[4]), _num(r[5])
+        if not r[0] or not r[1] or units is None or not size:
+            continue
+        unit = r[6] if r[6] in MATERIAL_UNITS else "גרם"
+        out.append({"id": r[0], "material": r[1].strip(), "company": r[2].strip(), "number": r[3].strip(),
+                    "units": units, "size": size, "unit": unit, "base": size * MATERIAL_UNITS[unit],
+                    "counted_at": r[7] or "0000-00-00", "min": _num(r[8]),
+                    # כמה כבר נוצל (בכל הזמנים) ברגע הספירה - השימוש מאז = מה שנוצל מעבר לזה
+                    "used_at_count": _num(r[9])})
+    return out
+
+
+def _inventory_match(item, material, company, code):
+    if item["material"] != material:
+        return False
+    if item["company"] and not _loose_match(item["company"], company):
+        return False
+    if item["number"] and norm_code(item["number"]) != norm_code(code):
+        return False
+    return True
+
+
+def inventory_status():
+    """כל פריט במלאי עם השימוש מאז הספירה (לפי הכרטסות) ומה שנשאר."""
+    items = load_inventory()
+    for it in items:
+        it["used_all"] = 0.0
+        it["uses"] = []
+    if not items:
+        return items
+    # הפריט הכי מדויק מקבל את השימוש: עם חברה ומספר לפני כללי
+    specificity = lambda it: (2 if it["number"] else 0) + (1 if it["company"] else 0)
+    ordered = sorted(items, key=specificity, reverse=True)
+    for (client, date), entry in load_client_notes().items():
+        bases = material_bases(entry.get("treatment_type", ""))
+        base = bases[0] if bases else ""
+        for d in entry.get("details") or []:
+            # כמות החומר: מספר צבע (או סוג, כשאין מספר); כמות חמצן: סוג החמצן
+            uses = []
+            if base:
+                uses.append((base, d.get("company", ""), d.get("number") or d.get("type_detail", ""), d.get("amount", "")))
+            uses.append(("חמצן", d.get("company", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", "")))
+            for material, company, code, qty_text in uses:
+                q = parse_qty(qty_text)
+                if not q:
+                    continue
+                for it in ordered:
+                    if _inventory_match(it, material, company, code):
+                        it["used_all"] += q
+                        if date >= it["counted_at"]:
+                            it["uses"].append({"date": date, "client": client, "qty": q})
+                        break
+    for it in items:
+        if it["used_at_count"] is not None:
+            it["used"] = max(it["used_all"] - it["used_at_count"], 0.0)
+        else:  # פריט ישן בלי נקודת ייחוס: לפי תאריך הספירה
+            it["used"] = sum(u["qty"] for u in it["uses"])
+        it["left"] = it["units"] - it["used"] / it["base"]
+        it["left_amount"] = it["units"] * it["base"] - it["used"]
+        it["low"] = it["min"] is not None and it["left"] <= it["min"]
+        it["uses"].sort(key=lambda u: u["date"], reverse=True)
+    return sorted(items, key=lambda it: (it["material"], it["company"], norm_code(it["number"])))
+
+
+@app.route("/app/inventory", methods=["GET", "POST"])
+@login_required
+def inventory_page():
+    if request.method == "POST":
+        f = request.form
+        action = f.get("action")
+        rows = [list(r) + [""] * (10 - len(r)) for r in
+                _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
+        touched = None
+        today = local_now().strftime("%Y-%m-%d")
+        status = {it["id"]: it for it in inventory_status()}
+        if action == "delete":
+            rows = [r for r in rows if r[0] != f.get("id")]
+            flash("הפריט נמחק מהמלאי.")
+        elif action in ("count", "add_units"):
+            n = _money(f.get("units"))
+            if n is None or n < 0:
+                flash("הקלידו מספר אריזות.")
+                return redirect(url_for("inventory_page"))
+            touched = f.get("id")
+            for r in rows:
+                if r[0] == f.get("id"):
+                    if action == "count":
+                        # ספירה חדשה: זה מה שיש עכשיו, והשימוש נספר מהיום והלאה
+                        r[4], r[7] = n, today
+                    else:
+                        # קנייה: מוסיפים אריזות למה שנשאר, ומתחילים לספור מהיום
+                        left = status.get(r[0], {}).get("left", _num(r[4]) or 0)
+                        r[4], r[7] = round(max(left, 0) + n, 3), today
+            flash("המלאי עודכן.")
+        else:
+            material = normalize_treatment_name(f.get("material", ""))
+            company = normalize_treatment_name(f.get("company", ""))
+            number = normalize_treatment_name(f.get("number", ""))
+            units, size = _money(f.get("units")), _money(f.get("size"))
+            unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
+            for word, u in (("ליטר", "ליטר"), ("ק\"ג", "ק\"ג"), ("קג", "ק\"ג"), ("מ\"ל", "מ\"ל"), ("מל", "מ\"ל"), ("גרם", "גרם")):
+                if word in f.get("size", ""):
+                    unit = u
+                    break
+            min_units = _money(f.get("min"))
+            if not material or units is None or not size or units < 0 or size <= 0:
+                flash("צריך חומר, כמות אריזות וגודל אריזה.")
+                return redirect(url_for("inventory_page"))
+            same = lambda r: r[1] == material and r[2] == company and norm_code(r[3]) == norm_code(number)
+            rows = [r for r in rows if not same(r)]
+            touched = uuid.uuid4().hex[:10]
+            rows.append([touched, material, company, number, units, size, unit, today,
+                         "" if min_units is None else min_units, ""])
+            flash("הפריט נשמר במלאי.")
+        _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
+        if touched:
+            # נקודת ייחוס: כל מה שנוצל עד עכשיו כבר "בפנים" בספירה הזו
+            used_now = next((it["used_all"] for it in inventory_status() if it["id"] == touched), 0.0)
+            for r in rows:
+                if r[0] == touched:
+                    r[9] = round(used_now, 3)
+            _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
+        return redirect(url_for("inventory_page", q=f.get("q", "")))
+    items = inventory_status()
+    return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
+                           suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
+                           low_count=sum(1 for it in items if it["low"]))
 
 
 @app.route("/poster")
