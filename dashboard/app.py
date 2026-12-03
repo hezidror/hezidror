@@ -2291,15 +2291,25 @@ def inventory_page():
 def inventory_summary_page():
     """ריכוז המלאי לפי חברה, ובתוך כל חברה לפי סוג החומר."""
     items = inventory_status()
+    materials = load_materials()
+    month = local_now().strftime("%Y-%m")
+    # שווי המלאי ושימוש החודש לפי המחירים במסך "עלויות חומרים"
+    for it in items:
+        price = find_material(materials, it["material"], it["company"], it["number"])
+        it["per_unit"] = price["per_unit"] if price else None
+        it["value"] = max(it["left_amount"], 0) * it["per_unit"] if price else None
+        it["month_used"] = sum(u["qty"] for u in it["uses"] if u["date"].startswith(month))
+        it["month_cost"] = it["month_used"] * it["per_unit"] if price else None
     companies = {}
     for it in items:
         comp = companies.setdefault(it["company"] or "ללא חברה", {})
-        g = comp.setdefault(it["material"], {"entries": [], "packs": 0.0, "amount": 0.0, "low": 0,
+        g = comp.setdefault(it["material"], {"entries": [], "packs": 0.0, "amount": 0.0, "low": 0, "value": 0.0,
                                              "small": "גרם" if it["unit"] in ("גרם", "ק\"ג") else "מ\"ל"})
         g["entries"].append(it)
         g["packs"] += max(it["left"], 0)
         g["amount"] += max(it["left_amount"], 0)
         g["low"] += 1 if it["low"] else 0
+        g["value"] += it["value"] or 0
     groups = []
     for name in sorted(companies, key=lambda n: (n == "ללא חברה", n)):
         mats = [{"material": m, **g} for m, g in sorted(companies[name].items())]
@@ -2307,8 +2317,31 @@ def inventory_summary_page():
             m["entries"].sort(key=lambda it: color_sort_key(it["number"]))
         groups.append({"company": name, "materials": mats,
                        "packs": sum(m["packs"] for m in mats), "low": sum(m["low"] for m in mats),
-                       "count": sum(len(m["entries"]) for m in mats)})
-    return render_template("inventory_summary.html", groups=groups,
+                       "count": sum(len(m["entries"]) for m in mats), "value": sum(m["value"] for m in mats)})
+    by_material = {}
+    for it in items:
+        b = by_material.setdefault(it["material"], {"material": it["material"], "count": 0, "packs": 0.0,
+                                                    "amount": 0.0, "value": 0.0, "month_used": 0.0,
+                                                    "small": "גרם" if it["unit"] in ("גרם", "ק\"ג") else "מ\"ל"})
+        b["count"] += 1
+        b["packs"] += max(it["left"], 0)
+        b["amount"] += max(it["left_amount"], 0)
+        b["value"] += it["value"] or 0
+        b["month_used"] += it["month_used"]
+    summary = {
+        "item_count": len(items),
+        "packs": sum(max(it["left"], 0) for it in items),
+        "value": sum(it["value"] or 0 for it in items),
+        "unpriced": sum(1 for it in items if it["value"] is None),
+        "month_cost": sum(it["month_cost"] or 0 for it in items),
+        "month_uses": sum(1 for it in items for u in it["uses"] if u["date"].startswith(month)),
+        "by_material": sorted(by_material.values(), key=lambda b: b["material"]),
+        "to_order": sorted([it for it in items if it["low"]],
+                           key=lambda it: (it["company"], it["material"], color_sort_key(it["number"]))),
+        "top_used": sorted([it for it in items if it["month_used"]], key=lambda it: -it["month_used"])[:8],
+        "month_label": f"{HEB_MONTHS[int(month[5:]) - 1]}",
+    }
+    return render_template("inventory_summary.html", groups=groups, summary=summary,
                            total_items=len(items), total_low=sum(1 for it in items if it["low"]))
 
 
