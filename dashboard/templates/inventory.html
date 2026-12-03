@@ -84,7 +84,8 @@
             <form method="post"><input type="hidden" name="action" value="add_units"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}">
               <label>קניתי עוד<input name="units" inputmode="decimal" placeholder="אריזות" required></label><button class="small" type="submit">➕ הוספה</button></form>
             <form method="post"><input type="hidden" name="action" value="count"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}">
-              <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="יש עכשיו" required></label><button class="small" type="submit">✔ עדכון</button></form>
+              <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="אריזות"></label>
+              <label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label><button class="small" type="submit">✔ עדכון</button></form>
             <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}">
               <button class="small danger" type="submit" onclick="return confirmDel(this)">מחיקה</button></form>
           </div>
@@ -111,13 +112,15 @@
       <label>חומר<input name="material" list="mats" required></label>
       <label>חברה<input name="company" value="{{ company if company and company != 'ללא חברה' else '' }}"></label>
       <label>מספר צבע / סוג<input name="number"></label>
-      <label>כמות אריזות<input name="units" inputmode="decimal" required></label>
+      <label>כמות אריזות שלמות<input name="units" inputmode="decimal"></label>
+      <label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>
       <label>גודל אריזה<input name="size" inputmode="decimal" required></label>
       <label>יחידה<select name="unit">{% for u in units %}<option>{{ u }}</option>{% endfor %}</select></label>
       <label>התראה מתחת ל (רשות)<input name="min" inputmode="decimal"></label>
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <p class="note"><b>חומר</b> כמו בכרטסת: "צבע", "החלקה", "פסים", "חמצן". <b>מספר צבע</b> כמו שנרשם בכרטסת בשדה "מספר צבע" (6/00, 6.00 ו-600 נחשבים אותו מספר). לחמצן, ב"סוג" כותבים את סוג החמצן כמו בכרטסת (למשל 20vol). פריט בלי חברה או בלי מספר תופס את כל השימושים בחומר הזה.</p>
+    <p class="note"><b>שארית:</b> שפופרת פתוחה אפשר לרשום בגרמים (או במ"ל), למשל 3 אריזות שלמות ועוד 20 גרם, והאפליקציה תחשב לבד כמה אריזות זה. אפשר גם לכתוב ישר חלק של אריזה, כמו 3.5.</p>
     <p class="note"><b>קניתי עוד</b> מוסיף אריזות למה שנשאר. <b>ספירה מחדש</b> קובע כמה יש עכשיו, והשימוש נספר מהיום. שמירה של אותו חומר, חברה ומספר שוב מחליפה את הפריט.</p>
   </section>
 </div>

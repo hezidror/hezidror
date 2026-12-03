@@ -2182,15 +2182,22 @@ def inventory_page():
             flash("הפריט נמחק מהמלאי.")
         elif action in ("count", "add_units"):
             n = _money(f.get("units"))
-            if n is None or n < 0:
+            extra = _money(f.get("extra"))
+            if n is None and extra is not None and action == "count":
+                n = 0.0  # רק שארית בגרמים, בלי אריזות שלמות
+            if n is None or n < 0 or (extra is not None and extra < 0):
                 flash("הקלידו מספר אריזות.")
-                return redirect(url_for("inventory_page"))
+                return redirect(url_for("inventory_page", company=f.get("tab", "")))
             touched = f.get("id")
             for r in rows:
                 if r[0] == f.get("id"):
                     if action == "count":
                         # ספירה חדשה: זה מה שיש עכשיו, והשימוש נספר מהיום והלאה
-                        r[4], r[7] = n, today
+                        # שארית בגרמים / מ"ל מומרת לחלק של אריזה
+                        base = (_num(r[5]) or 0) * MATERIAL_UNITS.get(r[6] if r[6] in MATERIAL_UNITS else "גרם", 1)
+                        if extra and base:
+                            n += extra / base
+                        r[4], r[7] = round(n, 3), today
                     else:
                         # קנייה: מוסיפים אריזות למה שנשאר, ומתחילים לספור מהיום
                         left = status.get(r[0], {}).get("left", _num(r[4]) or 0)
@@ -2201,12 +2208,17 @@ def inventory_page():
             company = normalize_treatment_name(f.get("company", ""))
             number = normalize_treatment_name(f.get("number", ""))
             units, size = _money(f.get("units")), _money(f.get("size"))
+            extra = _money(f.get("extra"))
             unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
             for word, u in (("ליטר", "ליטר"), ("ק\"ג", "ק\"ג"), ("קג", "ק\"ג"), ("מ\"ל", "מ\"ל"), ("מל", "מ\"ל"), ("גרם", "גרם")):
                 if word in f.get("size", ""):
                     unit = u
                     break
             min_units = _money(f.get("min"))
+            if extra and size:
+                if units is None:
+                    units = 0.0
+                units = round(units + extra / (size * MATERIAL_UNITS[unit]), 3)
             if not material or units is None or not size or units < 0 or size <= 0:
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
                 return redirect(url_for("inventory_page"))
