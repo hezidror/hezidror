@@ -1068,6 +1068,11 @@ def _append_row(cache, title, row):
             body={"values": [row]},
         ).execute()
     if cache["rows"] is None:
+        if PRICES_SHEET_ID:
+            # הקאש עוד לא נטען (למשל מיד אחרי הפעלה מחדש): לא ממלאים אותו בשורה
+            # החדשה בלבד - אחרת השורות הקיימות "נעלמות" עד שהקאש פג. הקריאה הבאה
+            # תטען הכל מהגיליון, כולל השורה שנוספה עכשיו.
+            return
         cache["rows"] = []
         cache["fetched_at"] = datetime.datetime.utcnow()
     cache["rows"].append([str(v) for v in row])
