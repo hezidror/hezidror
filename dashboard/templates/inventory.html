@@ -8,6 +8,10 @@
   .sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .note { color: var(--muted); font-size: 14px; margin: 0; }
   .alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 12px; padding: 10px 14px; font-weight: 700; }
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .kinds a { text-align: center; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); text-decoration: none; font-weight: 800; }
+  .kinds a.on { border-color: var(--accent); color: var(--accent); }
+  .kinds small { font-weight: 400; }
   .ctabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
   .ctabs a { flex: none; padding: 8px 14px; border-radius: 10px 10px 0 0; color: var(--muted); text-decoration: none; font-weight: 700; border-bottom: 3px solid transparent; white-space: nowrap; }
   .ctabs a.on { color: var(--accent); border-bottom-color: var(--accent); }
@@ -58,14 +62,18 @@
   {% if low_count %}<div class="alert">⚠️ {{ low_count }} פריטים הגיעו לכמות המינימום ואפשר להזמין</div>{% endif %}
 
   <section class="sec">
+    <nav class="kinds" aria-label="סוג מלאי">
+      <a href="{{ url_for('inventory_page') }}" class="{{ '' if kind else 'on' }}">🎨 צבע רגיל וחומרים <small>{{ reg_count }}</small></a>
+      <a href="{{ url_for('inventory_page', kind='noammonia') }}" class="{{ 'on' if kind else '' }}">🌿 ללא אמוניה <small>{{ na_count }}</small></a>
+    </nav>
     {% if tabs %}
     <nav class="ctabs" aria-label="חברות">
       {% for t in tabs %}
-      <a href="{{ url_for('inventory_page', company=t.name) }}" class="{{ 'on' if company == t.name else '' }}{{ ' bad' if t.low else '' }}">{{ t.name }} <small>{{ t.count }}</small></a>
+      <a href="{{ url_for('inventory_page', company=t.name, kind=kind) }}" class="{{ 'on' if company == t.name else '' }}{{ ' bad' if t.low else '' }}">{{ t.name }} <small>{{ t.count }}</small></a>
       {% endfor %}
     </nav>
     {% endif %}
-    <h2>{{ company if company else 'מה יש במספרה' }}</h2>
+    <h2>{% if kind %}ללא אמוניה{% if company %} · {{ company }}{% endif %}{% else %}{{ company if company else 'מה יש במספרה' }}{% endif %}</h2>
     <p class="note">כל שימוש שנרשם בכרטסת לקוח (חברה, מספר צבע וכמות) יורד לבד מהמלאי. השימוש נספר מתאריך הספירה האחרונה של הפריט.</p>
     {% if items %}
     <input class="search" id="q" type="search" placeholder="חיפוש: חברה, מספר צבע, חומר" value="{{ q }}" aria-label="חיפוש במלאי">
@@ -81,14 +89,14 @@
         </summary>
         <div class="body">
           <div class="acts">
-            <form method="post"><input type="hidden" name="action" value="add_units"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}">
+            <form method="post"><input type="hidden" name="action" value="add_units"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>קניתי עוד<input name="units" inputmode="decimal" placeholder="אריזות" required></label><button class="small" type="submit">➕ הוספה</button></form>
-            <form method="post"><input type="hidden" name="action" value="count"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}">
+            <form method="post"><input type="hidden" name="action" value="count"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="אריזות"></label>
               <label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label><button class="small" type="submit">✔ עדכון</button></form>
-            <form method="post"><input type="hidden" name="action" value="price"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}">
+            <form method="post"><input type="hidden" name="action" value="price"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>מחיר לאריזה ₪<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label><button class="small" type="submit">💾</button></form>
-            <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}">
+            <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <button class="small danger" type="submit" onclick="return confirmDel(this)">מחיקה</button></form>
           </div>
           {% if it.uses %}
@@ -107,14 +115,15 @@
   </section>
 
   <section class="sec">
-    <h2>הוספת פריט למלאי</h2>
+    <h2>{{ 'הוספת צבע ללא אמוניה' if kind else 'הוספת פריט למלאי' }}</h2>
     <datalist id="ctypes"><option value="רגיל"><option value="ללא אמוניה"></datalist>
     <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
     <form class="add" method="post">
-      <input type="hidden" name="action" value="add"><input type="hidden" name="tab" value="{{ company }}">
-      <label>חומר<input name="material" list="mats" required></label>
+      <input type="hidden" name="action" value="add"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
+      <label>חומר<input name="material" list="mats" value="{{ 'צבע' if kind else '' }}" required></label>
       <label>חברה<input name="company" value="{{ company if company and company != 'ללא חברה' else '' }}"></label>
-      <label>סוג<input name="type" list="ctypes" placeholder="רגיל / ללא אמוניה"></label>
+      {% if kind %}<input type="hidden" name="type" value="ללא אמוניה">
+      {% else %}<label>סוג (רשות)<input name="type" list="ctypes" placeholder="רגיל"></label>{% endif %}
       <label>מספר צבע<input name="number"></label>
       <label>כמות אריזות שלמות<input name="units" inputmode="decimal"></label>
       <label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>
@@ -125,7 +134,7 @@
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <p class="note"><b>חומר</b> כמו בכרטסת: "צבע", "החלקה", "פסים", "חמצן". <b>מספר צבע</b> כמו שנרשם בכרטסת בשדה "מספר צבע" (6/00, 6.00 ו-600 נחשבים אותו מספר). לחמצן, ב"סוג" כותבים את סוג החמצן כמו בכרטסת (למשל 20vol). פריט בלי חברה או בלי מספר תופס את כל השימושים בחומר הזה.</p>
-    <p class="note"><b>סוג:</b> "רגיל" או "ללא אמוניה". שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מהפריט ללא אמוניה, וכל צבע אחר - מהרגיל. אותו מספר צבע יכול להופיע פעמיים, פעם לכל סוג.</p>
+    <p class="note">{% if kind %}<b>ללא אמוניה:</b> כל פריט שנוסף כאן נשמר כצבע ללא אמוניה. שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מכאן.{% else %}<b>צבע ללא אמוניה</b> נמצא בדף נפרד (למעלה). כל הפריטים כאן נחשבים רגילים, גם אם לא נרשם להם סוג, ושימוש בצבע רגיל יורד מהם.{% endif %}</p>
     <p class="note"><b>שארית:</b> שפופרת פתוחה אפשר לרשום בגרמים (או במ"ל), למשל 3 אריזות שלמות ועוד 20 גרם, והאפליקציה תחשב לבד כמה אריזות זה. אפשר גם לכתוב ישר חלק של אריזה, כמו 3.5.</p>
     <p class="note"><b>קניתי עוד</b> מוסיף אריזות למה שנשאר. <b>ספירה מחדש</b> קובע כמה יש עכשיו, והשימוש נספר מהיום. שמירה של אותו חומר, חברה ומספר שוב מחליפה את הפריט.</p>
   </section>

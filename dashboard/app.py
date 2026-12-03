@@ -2181,7 +2181,8 @@ def load_inventory():
 def _inventory_match(item, material, company, code, ctype=""):
     if item["material"] != material:
         return False
-    if not type_matches(item.get("type"), ctype):
+    # פריט בלי סוג = רגיל (לא תופס שימוש בצבע ללא אמוניה)
+    if not type_matches(item.get("type") or "רגיל", ctype):
         return False
     if item["company"] and not _loose_match(item["company"], company):
         return False
@@ -2242,6 +2243,7 @@ def inventory_page():
         rows = [list(r) + [""] * (12 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
+        go_tab = f.get("tab", "")
         today = local_now().strftime("%Y-%m-%d")
         status = {it["id"]: it for it in inventory_status()}
         if action == "delete":
@@ -2260,7 +2262,7 @@ def inventory_page():
                 n = 0.0  # רק שארית בגרמים, בלי אריזות שלמות
             if n is None or n < 0 or (extra is not None and extra < 0):
                 flash("הקלידו מספר אריזות.")
-                return redirect(url_for("inventory_page", company=f.get("tab", "")))
+                return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
             touched = f.get("id")
             for r in rows:
                 if r[0] == f.get("id"):
@@ -2281,6 +2283,7 @@ def inventory_page():
             company = normalize_treatment_name(f.get("company", ""))
             number = normalize_treatment_name(f.get("number", ""))
             itype = normalize_treatment_name(f.get("type", ""))
+            go_tab = company or "ללא חברה"  # אחרי הוספה עוברים ללשונית של החברה
             units, size = _money(f.get("units")), _money(f.get("size"))
             extra = _money(f.get("extra"))
             unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
@@ -2296,7 +2299,7 @@ def inventory_page():
                 units = round(units + extra / (size * MATERIAL_UNITS[unit]), 3)
             if not material or units is None or not size or units < 0 or size <= 0:
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
-                return redirect(url_for("inventory_page", company=f.get("tab", "")))
+                return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
             same = lambda r: (r[1] == material and r[2].strip().lower() == company.lower()
                               and norm_code(r[3]) == norm_code(number) and (r[11] or "").strip() == itype)
             existing = next((r for r in rows if same(r)), None)
@@ -2329,8 +2332,13 @@ def inventory_page():
                 if r[0] == touched:
                     r[9] = round(used_now, 3)
             _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
-        return redirect(url_for("inventory_page", q=f.get("q", ""), company=f.get("tab", "")))
-    all_items = inventory_status()
+        return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", "")))
+    # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
+    # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
+    kind = "noammonia" if request.args.get("kind") == "noammonia" else ""
+    every = inventory_status()
+    is_na = lambda it: "אמוניה" in (it.get("type") or "")
+    all_items = [it for it in every if is_na(it) == (kind == "noammonia")]
     # לשונית לכל חברה: מציגים רק את הפריטים של החברה שנבחרה
     tabs = {}
     for it in all_items:
@@ -2346,7 +2354,9 @@ def inventory_page():
     items = [it for it in all_items if not company or (it["company"] or "ללא חברה") == company]
     return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
-                           tabs=tabs, company=company, total=len(all_items),
+                           tabs=tabs, company=company, total=len(all_items), kind=kind,
+                           na_count=sum(1 for it in every if is_na(it)),
+                           reg_count=sum(1 for it in every if not is_na(it)),
                            low_count=sum(1 for it in items if it["low"]))
 
 
