@@ -2231,6 +2231,32 @@ def inventory_page():
                            low_count=sum(1 for it in items if it["low"]))
 
 
+@app.route("/app/inventory/summary")
+@login_required
+def inventory_summary_page():
+    """ריכוז המלאי לפי חברה, ובתוך כל חברה לפי סוג החומר."""
+    items = inventory_status()
+    companies = {}
+    for it in items:
+        comp = companies.setdefault(it["company"] or "ללא חברה", {})
+        g = comp.setdefault(it["material"], {"entries": [], "packs": 0.0, "amount": 0.0, "low": 0,
+                                             "small": "גרם" if it["unit"] in ("גרם", "ק\"ג") else "מ\"ל"})
+        g["entries"].append(it)
+        g["packs"] += max(it["left"], 0)
+        g["amount"] += max(it["left_amount"], 0)
+        g["low"] += 1 if it["low"] else 0
+    groups = []
+    for name in sorted(companies, key=lambda n: (n == "ללא חברה", n)):
+        mats = [{"material": m, **g} for m, g in sorted(companies[name].items())]
+        for m in mats:
+            m["entries"].sort(key=lambda it: norm_code(it["number"]))
+        groups.append({"company": name, "materials": mats,
+                       "packs": sum(m["packs"] for m in mats), "low": sum(m["low"] for m in mats),
+                       "count": sum(len(m["entries"]) for m in mats)})
+    return render_template("inventory_summary.html", groups=groups,
+                           total_items=len(items), total_low=sum(1 for it in items if it["low"]))
+
+
 @app.route("/poster")
 @login_required
 def poster():

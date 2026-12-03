@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}ריכוז מלאי - חזי מספרה{% endblock %}
+{% macro qty(v) -%}{{ ("{:,.1f}".format(v)).rstrip('0').rstrip('.') }}{%- endmacro %}
+{% block head %}
+<style>
+  .wrap { max-width: 900px; margin: 0 auto; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 16px; }
+  .wrap h2 { font-family: var(--font-head); margin: 0; font-size: 22px; }
+  .top { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; color: var(--ink); text-decoration: none; }
+  .chip.bad { border-color: var(--danger); color: var(--danger); }
+  .company { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 10px; }
+  .chead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .chead .sub { color: var(--muted); font-size: 14px; }
+  .mat h3 { margin: 0 0 6px; font-size: 16px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .mat h3 small { color: var(--muted); font-weight: 400; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+  .cell { display: flex; flex-direction: column; gap: 2px; padding: 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); text-decoration: none; color: var(--ink); min-width: 0; }
+  .cell:hover { border-color: var(--accent); }
+  .cell.low { border-color: var(--danger); }
+  .cell .num { font-weight: 800; font-size: 16px; overflow-wrap: anywhere; }
+  .cell .left { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 800; font-size: 18px; }
+  .cell.low .left { color: var(--danger); }
+  .cell small { color: var(--muted); font-size: 12px; }
+  .cell .bar { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; margin-top: 4px; }
+  .cell .bar i { display: block; height: 100%; background: var(--gold-grad); }
+  .cell.low .bar i { background: var(--danger); }
+  .empty { padding: 20px; border: 1.5px dashed var(--line); border-radius: 14px; color: var(--muted); text-align: center; }
+  .filter { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
+  .filter input { width: 18px; height: 18px; }
+</style>
+{% endblock %}
+{% block body %}
+<header>
+  <h1>ריכוז מלאי</h1>
+  <nav>
+    <a href="{{ url_for('inventory_page') }}">עריכת מלאי</a>
+    <a href="{{ url_for('app_home') }}">אפליקציה</a>
+  </nav>
+</header>
+<div class="wrap">
+  {% if not groups %}
+  <div class="empty">המלאי ריק. <a href="{{ url_for('inventory_page') }}">הוספת פריטים</a></div>
+  {% else %}
+  <div class="top">
+    <div class="chips">
+      <span class="chip">{{ total_items }} פריטים</span>
+      {% if total_low %}<span class="chip bad">⚠️ {{ total_low }} במלאי נמוך</span>{% endif %}
+      {% for g in groups %}<a class="chip" href="#c{{ loop.index }}">{{ g.company }}</a>{% endfor %}
+    </div>
+    <label class="filter"><input type="checkbox" id="onlyLow"> רק מלאי נמוך</label>
+  </div>
+
+  {% for g in groups %}
+  <section class="company" id="c{{ loop.index }}" data-low="{{ g.low }}">
+    <div class="chead">
+      <h2>{{ g.company }}</h2>
+      <span class="sub">{{ g.count }} פריטים · {{ qty(g.packs) }} אריזות{% if g.low %} · <span style="color:var(--danger)">{{ g.low }} נמוך</span>{% endif %}</span>
+    </div>
+    {% for m in g.materials %}
+    <div class="mat" data-low="{{ m.low }}">
+      <h3>{{ m.material }} <small>{{ m.entries|length }} פריטים · {{ qty(m.packs) }} אריזות · {{ qty(m.amount) }} {{ m.small }}</small></h3>
+      <div class="grid">
+        {% for it in m.entries %}
+        {% set pct = (it.left / it.units * 100) if it.units else 0 %}
+        <a class="cell{{ ' low' if it.low else '' }}" data-low="{{ 1 if it.low else 0 }}" href="{{ url_for('inventory_page', q=it.number or it.material) }}">
+          <span class="num">{{ it.number or 'כללי' }}</span>
+          <span class="left">{{ qty(it.left) }}</span>
+          <small>מתוך {{ qty(it.units) }} · {{ "{:g}".format(it.size) }} {{ it.unit }}</small>
+          <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  {% endif %}
+</div>
+<script>
+(function () {
+  const cb = document.getElementById("onlyLow"); if (!cb) return;
+  try { cb.checked = localStorage.getItem("inv-only-low") === "1"; } catch (e) {}
+  function apply() {
+    const only = cb.checked;
+    document.querySelectorAll(".cell").forEach(c => c.hidden = only && c.dataset.low !== "1");
+    document.querySelectorAll(".mat").forEach(m => m.hidden = only && m.dataset.low === "0");
+    document.querySelectorAll(".company").forEach(c => c.hidden = only && c.dataset.low === "0");
+    try { localStorage.setItem("inv-only-low", only ? "1" : "0"); } catch (e) {}
+  }
+  cb.addEventListener("change", apply); apply();
+})();
+</script>
+{% endblock %}

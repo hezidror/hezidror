@@ -81,9 +81,9 @@
   </div>
 
   {% if low_stock %}
-  <a class="lowstock" href="{{ url_for('inventory_page') }}">⚠️ מלאי נמוך: {% for it in low_stock[:4] %}{{ it.material }}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} ({{ it.company }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}{% if low_stock|length > 4 %} ועוד {{ low_stock|length - 4 }}{% endif %}</a>
+  <a class="lowstock" href="{{ url_for('inventory_summary_page') }}">⚠️ מלאי נמוך: {% for it in low_stock[:4] %}{{ it.material }}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} ({{ it.company }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}{% if low_stock|length > 4 %} ועוד {{ low_stock|length - 4 }}{% endif %}</a>
   {% endif %}
-  <a class="lowstock ok" href="{{ url_for('inventory_page') }}"{% if low_stock %} hidden{% endif %}>📦 מלאי</a>
+  <a class="lowstock ok" href="{{ url_for('inventory_summary_page') }}">📦 ריכוז מלאי</a>
 
   <label class="autobox" for="auto-open">
     <input type="checkbox" id="auto-open" checked>
