@@ -60,7 +60,6 @@
   <section class="sec">
     {% if tabs %}
     <nav class="ctabs" aria-label="חברות">
-      <a href="{{ url_for('inventory_page') }}" class="{{ '' if company else 'on' }}">הכל <small>{{ total }}</small></a>
       {% for t in tabs %}
       <a href="{{ url_for('inventory_page', company=t.name) }}" class="{{ 'on' if company == t.name else '' }}{{ ' bad' if t.low else '' }}">{{ t.name }} <small>{{ t.count }}</small></a>
       {% endfor %}

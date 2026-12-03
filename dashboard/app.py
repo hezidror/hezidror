@@ -2234,9 +2234,10 @@ def inventory_page():
         t["count"] += 1
         t["low"] += 1 if it["low"] else 0
     tabs = sorted(tabs.values(), key=lambda t: (t["name"] == "ללא חברה", t["name"]))
+    # בלי לשונית "הכל": תמיד מוצגת חברה אחת (ברירת מחדל - הראשונה)
     company = request.args.get("company", "")
-    if company and company not in {t["name"] for t in tabs}:
-        company = ""
+    if company not in {t["name"] for t in tabs}:
+        company = tabs[0]["name"] if tabs else ""
     items = [it for it in all_items if not company or (it["company"] or "ללא חברה") == company]
     return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
