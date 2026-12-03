@@ -2098,6 +2098,20 @@ def norm_code(v):
     return re.sub(r"[\s/.\-_,]", "", str(v or "")).lower()
 
 
+def color_sort_key(number):
+    """מיון מספרי צבע: קודם צבעי הבסיס (1, 2, ... 10, וגם 6/0, 6/00), אחר כך
+    השאר לפי המספר שלפני הלוכסן ואז לפי הגוון: 5/1, 5/11, 6/54, 7/1...
+    מספר בלי ספרות (למשל "ברזילאית") - בסוף, לפי א-ב."""
+    text = str(number or "").strip()
+    m = re.match(r"\D*?(\d+)\s*(?:[/.,\-]\s*(\d+))?", text)
+    if not m:
+        return (2, 0, "", text)
+    level = int(m.group(1))
+    tone = m.group(2) or ""
+    is_base = tone == "" or set(tone) == {"0"}
+    return (0 if is_base else 1, level, tone, text)
+
+
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
@@ -2163,7 +2177,7 @@ def inventory_status():
         it["left_amount"] = it["units"] * it["base"] - it["used"]
         it["low"] = it["min"] is not None and it["left"] <= it["min"]
         it["uses"].sort(key=lambda u: u["date"], reverse=True)
-    return sorted(items, key=lambda it: (it["material"], it["company"], norm_code(it["number"])))
+    return sorted(items, key=lambda it: (it["material"], it["company"], color_sort_key(it["number"])))
 
 
 @app.route("/app/inventory", methods=["GET", "POST"])
@@ -2221,13 +2235,28 @@ def inventory_page():
                 units = round(units + extra / (size * MATERIAL_UNITS[unit]), 3)
             if not material or units is None or not size or units < 0 or size <= 0:
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
-                return redirect(url_for("inventory_page"))
-            same = lambda r: r[1] == material and r[2] == company and norm_code(r[3]) == norm_code(number)
-            rows = [r for r in rows if not same(r)]
-            touched = uuid.uuid4().hex[:10]
-            rows.append([touched, material, company, number, units, size, unit, today,
-                         "" if min_units is None else min_units, ""])
-            flash("הפריט נשמר במלאי.")
+                return redirect(url_for("inventory_page", company=f.get("tab", "")))
+            same = lambda r: (r[1] == material and r[2].strip().lower() == company.lower()
+                              and norm_code(r[3]) == norm_code(number))
+            existing = next((r for r in rows if same(r)), None)
+            if existing:
+                # המספר כבר במלאי: מוסיפים את הכמות למה שנשאר, באותה שורה
+                cur = status.get(existing[0])
+                ex_unit = existing[6] if existing[6] in MATERIAL_UNITS else "גרם"
+                ex_base = (_num(existing[5]) or size) * MATERIAL_UNITS[ex_unit]
+                left = max(cur["left"], 0) if cur else (_num(existing[4]) or 0)
+                added_amount = units * size * MATERIAL_UNITS[unit]  # בגרם / מ"ל
+                existing[4] = round(left + added_amount / ex_base, 3)
+                existing[7] = today
+                if min_units is not None:
+                    existing[8] = min_units
+                touched = existing[0]
+                flash(f"המספר {number or material} כבר במלאי - הכמות נוספה לקיים.")
+            else:
+                touched = uuid.uuid4().hex[:10]
+                rows.append([touched, material, company, number, units, size, unit, today,
+                             "" if min_units is None else min_units, ""])
+                flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         if touched:
             # נקודת ייחוס: כל מה שנוצל עד עכשיו כבר "בפנים" בספירה הזו
@@ -2275,7 +2304,7 @@ def inventory_summary_page():
     for name in sorted(companies, key=lambda n: (n == "ללא חברה", n)):
         mats = [{"material": m, **g} for m, g in sorted(companies[name].items())]
         for m in mats:
-            m["entries"].sort(key=lambda it: norm_code(it["number"]))
+            m["entries"].sort(key=lambda it: color_sort_key(it["number"]))
         groups.append({"company": name, "materials": mats,
                        "packs": sum(m["packs"] for m in mats), "low": sum(m["low"] for m in mats),
                        "count": sum(len(m["entries"]) for m in mats)})
