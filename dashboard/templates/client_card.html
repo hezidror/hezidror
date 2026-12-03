@@ -228,6 +228,19 @@ document.querySelectorAll(".treatment-type-select").forEach(select => {
 // ---- עלות חומרים ורווח לכל ביקור (לפי מסך "עלויות חומרים") ----
 const MATERIALS = {{ materials|tojson }};
 const FIELD_MATERIAL = {{ amount_material|tojson }};
+const INV_PRICES = {{ inv_prices|tojson }};
+const normCode = (v) => String(v || "").toLowerCase().replace(/[\s/.\-_,]/g, "");
+// עלות לגרם/מ"ל: מחיר מהמלאי (חברה + מספר), אחר כך עלויות חומרים, אחר כך מחיר כללי
+function findPrice(name, company, code, type) {
+  const inv = INV_PRICES.find(p => p.material === name && (!p.company || loose(p.company, company)) && p.number && normCode(p.number) === normCode(code));
+  if (inv) return inv.per_unit;
+  const m = findMaterial(name, company, type);
+  if (m) return m.per_unit;
+  const same = MATERIALS.filter(x => x.material === name && (!x.company || loose(x.company, company)));
+  if (same.length) return same.sort((a, b) => (b.company ? 1 : 0) - (a.company ? 1 : 0))[0].per_unit;
+  const anyInv = INV_PRICES.find(p => p.material === name && (!p.company || loose(p.company, company)));
+  return anyInv ? anyInv.per_unit : null;
+}
 const UNIT_F = { "g": 1, "gr": 1, "גרם": 1, "ג": 1, "ml": 1, "מל": 1, "מ\"ל": 1, "kg": 1000, "ק\"ג": 1000, "קג": 1000, "l": 1000, "ליטר": 1000, "ל": 1000, "lt": 1000 };
 // "40g", "40 גרם", "0.5 ליטר", "40" -> גרם/מ"ל
 function parseQty(text) {
@@ -261,9 +274,10 @@ function visitCost(card) {
       if (!inp || !mat || inp.closest(".field").style.display === "none") return;
       const q = parseQty(inp.value);
       if (!q) return;
-      const m = findMaterial(mat, company, field === "amount" ? mtype : "");
-      if (!m) { missing.add(mat); return; }
-      cost += q * m.per_unit; used++;
+      const codeInp = row.querySelector('input[name="' + (field === "amount" ? "number" : "oxidant_type") + '"]');
+      const pu = findPrice(mat, company, codeInp ? codeInp.value : "", field === "amount" ? mtype : "");
+      if (pu == null) { missing.add(mat); return; }
+      cost += q * pu; used++;
     });
   });
   const priceInp = card.querySelector('input[name="visit_price"]');

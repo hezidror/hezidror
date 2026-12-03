@@ -76,7 +76,7 @@
         <summary>
           <span class="name">{{ it.material }}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
           <span class="left"><b>{{ qty(it.left) }}</b><small>אריזות</small></span>
-          <span class="sub">אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}</span>
+          <span class="sub">אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ לאריזה{% endif %}</span>
           <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
         </summary>
         <div class="body">
@@ -86,6 +86,8 @@
             <form method="post"><input type="hidden" name="action" value="count"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}">
               <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="אריזות"></label>
               <label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label><button class="small" type="submit">✔ עדכון</button></form>
+            <form method="post"><input type="hidden" name="action" value="price"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}">
+              <label>מחיר לאריזה ₪<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label><button class="small" type="submit">💾</button></form>
             <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}">
               <button class="small danger" type="submit" onclick="return confirmDel(this)">מחיקה</button></form>
           </div>
@@ -116,6 +118,7 @@
       <label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>
       <label>גודל אריזה<input name="size" inputmode="decimal" required></label>
       <label>יחידה<select name="unit">{% for u in units %}<option>{{ u }}</option>{% endfor %}</select></label>
+      <label>מחיר לאריזה ₪ (רשות)<input name="pack_price" inputmode="decimal"></label>
       <label>התראה מתחת ל (רשות)<input name="min" inputmode="decimal"></label>
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>

@@ -72,7 +72,7 @@ MATERIALS_TAB = "Materials"
 MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 # מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
 INVENTORY_TAB = "Inventory"
-INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:J1000"
+INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:K1000"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -87,7 +87,7 @@ TAB_HEADERS = {
     TAX_SETTINGS_TAB: ["Key", "Value"],
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
     INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
-                    "UsedAtCount"],
+                    "UsedAtCount", "PackPrice"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -971,6 +971,7 @@ def client_card(name):
         treatment_types=sorted(prices.keys()),
         field_sets=TREATMENT_FIELD_SETS,
         materials=load_materials(),
+        inv_prices=inventory_prices(),
         amount_material=AMOUNT_FIELD_MATERIAL,
         field_set_default=TREATMENT_FIELD_SET_DEFAULT,
         multi_row_types=sorted(MULTI_ROW_TREATMENT_TYPES),
@@ -2029,8 +2030,9 @@ def find_material(materials, name, company, mtype=""):
 def materials_cost_by_month(year):
     """חודש -> {"cost", "visits"}: עלות החומרים לפי הכמויות שנרשמו בכרטסות."""
     materials = load_materials()
+    inv_prices = inventory_prices()
     out = {f"{year}-{m:02d}": {"cost": 0.0, "visits": 0} for m in range(1, 13)}
-    if not materials:
+    if not materials and not inv_prices:
         return out
     for (client, date), entry in load_client_notes().items():
         ym = date[:7]
@@ -2041,8 +2043,10 @@ def materials_cost_by_month(year):
             bases = material_bases(entry.get("treatment_type", ""))
             for field, mat in (("amount", bases[0] if bases else ""), ("oxidant_amount", "חמצן")):
                 q = parse_qty(d.get(field, ""))
-                m = (find_material(materials, mat, d.get("company", ""), d.get("type_detail", ""))
-                     if q and mat else None)
+                code = d.get("number") if field == "amount" else d.get("oxidant_type")
+                pu = (price_per_unit(materials, inv_prices, mat, d.get("company", ""), code or "", d.get("type_detail", ""))
+                      if q and mat else None)
+                m = {"per_unit": pu} if pu is not None else None
                 if m:
                     cost += q * m["per_unit"]
                     used = True
@@ -2098,6 +2102,32 @@ def norm_code(v):
     return re.sub(r"[\s/.\-_,]", "", str(v or "")).lower()
 
 
+def inventory_prices():
+    """מחירים ליחידה (גרם / מ"ל) מהמלאי, לפריטים שהוזן להם מחיר לאריזה."""
+    return [{"material": it["material"], "company": it["company"], "number": it["number"],
+             "per_unit": it["pack_price"] / it["base"]}
+            for it in load_inventory() if it["pack_price"] and it["base"]]
+
+
+def price_per_unit(materials, inv_prices, material, company, number, mtype=""):
+    """עלות לגרם/מ"ל: קודם מחיר מהמלאי (חברה + מספר צבע), אחר כך עלויות חומרים
+    (חברה + סוג), ולבסוף מחיר כללי של החומר באותה חברה או בכלל."""
+    for p in inv_prices:
+        if p["material"] == material and (not p["company"] or _loose_match(p["company"], company)) \
+                and p["number"] and norm_code(p["number"]) == norm_code(number):
+            return p["per_unit"]
+    m = find_material(materials, material, company, mtype)
+    if m:
+        return m["per_unit"]
+    same = [x for x in materials if x["material"] == material and (not x["company"] or _loose_match(x["company"], company))]
+    if same:
+        return min(same, key=lambda x: (0 if x["company"] else 1, 0 if not x["type"] else 1))["per_unit"]
+    for p in inv_prices:  # מחיר של חומר זהה באותה חברה, בלי התאמת מספר
+        if p["material"] == material and (not p["company"] or _loose_match(p["company"], company)):
+            return p["per_unit"]
+    return None
+
+
 def color_sort_key(number):
     """מיון מספרי צבע: קודם צבעי הבסיס (1, 2, ... 10, וגם 6/0, 6/00), אחר כך
     השאר לפי המספר שלפני הלוכסן ואז לפי הגוון: 5/1, 5/11, 6/54, 7/1...
@@ -2115,7 +2145,7 @@ def color_sort_key(number):
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
-        r = list(r) + [""] * (10 - len(r))
+        r = list(r) + [""] * (11 - len(r))
         units, size = _num(r[4]), _num(r[5])
         if not r[0] or not r[1] or units is None or not size:
             continue
@@ -2124,7 +2154,9 @@ def load_inventory():
                     "units": units, "size": size, "unit": unit, "base": size * MATERIAL_UNITS[unit],
                     "counted_at": r[7] or "0000-00-00", "min": _num(r[8]),
                     # כמה כבר נוצל (בכל הזמנים) ברגע הספירה - השימוש מאז = מה שנוצל מעבר לזה
-                    "used_at_count": _num(r[9])})
+                    "used_at_count": _num(r[9]),
+                    # מחיר לאריזה (רשות) - לשווי המלאי ולעלות החומרים בכרטסת
+                    "pack_price": _num(r[10])})
     return out
 
 
@@ -2186,7 +2218,7 @@ def inventory_page():
     if request.method == "POST":
         f = request.form
         action = f.get("action")
-        rows = [list(r) + [""] * (10 - len(r)) for r in
+        rows = [list(r) + [""] * (11 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
         today = local_now().strftime("%Y-%m-%d")
@@ -2194,6 +2226,12 @@ def inventory_page():
         if action == "delete":
             rows = [r for r in rows if r[0] != f.get("id")]
             flash("הפריט נמחק מהמלאי.")
+        elif action == "price":
+            price = _money(f.get("pack_price"))
+            for r in rows:
+                if r[0] == f.get("id"):
+                    r[10] = "" if price is None else price
+            flash("המחיר עודכן.")
         elif action in ("count", "add_units"):
             n = _money(f.get("units"))
             extra = _money(f.get("extra"))
@@ -2229,6 +2267,7 @@ def inventory_page():
                     unit = u
                     break
             min_units = _money(f.get("min"))
+            pack_price = _money(f.get("pack_price"))
             if extra and size:
                 if units is None:
                     units = 0.0
@@ -2248,6 +2287,8 @@ def inventory_page():
                 added_amount = units * size * MATERIAL_UNITS[unit]  # בגרם / מ"ל
                 existing[4] = round(left + added_amount / ex_base, 3)
                 existing[7] = today
+                if pack_price is not None:
+                    existing[10] = pack_price
                 if min_units is not None:
                     existing[8] = min_units
                 touched = existing[0]
@@ -2255,7 +2296,8 @@ def inventory_page():
             else:
                 touched = uuid.uuid4().hex[:10]
                 rows.append([touched, material, company, number, units, size, unit, today,
-                             "" if min_units is None else min_units, ""])
+                             "" if min_units is None else min_units, "",
+                             "" if pack_price is None else pack_price])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         if touched:
@@ -2295,8 +2337,11 @@ def inventory_summary_page():
     month = local_now().strftime("%Y-%m")
     # שווי המלאי ושימוש החודש לפי המחירים במסך "עלויות חומרים"
     for it in items:
-        price = find_material(materials, it["material"], it["company"], it["number"])
-        it["per_unit"] = price["per_unit"] if price else None
+        if it["pack_price"]:
+            it["per_unit"] = it["pack_price"] / it["base"]
+        else:
+            it["per_unit"] = price_per_unit(materials, [], it["material"], it["company"], it["number"], it["number"])
+        price = it["per_unit"] is not None
         it["value"] = max(it["left_amount"], 0) * it["per_unit"] if price else None
         it["month_used"] = sum(u["qty"] for u in it["uses"] if u["date"].startswith(month))
         it["month_cost"] = it["month_used"] * it["per_unit"] if price else None

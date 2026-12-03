@@ -59,7 +59,7 @@
     <h2>סיכום מלאי</h2>
     <div class="kpis">
       <div class="k"><small>פריטים</small><b>{{ summary.item_count }}</b><small>{{ qty(summary.packs) }} אריזות</small></div>
-      <div class="k"><small>שווי המלאי</small><b>{{ money(summary.value) }}</b><small>{% if summary.unpriced %}{{ summary.unpriced }} פריטים בלי מחיר{% else %}לפי עלויות החומרים{% endif %}</small></div>
+      <div class="k"><small>שווי המלאי</small><b>{{ money(summary.value) }}</b><small>{% if summary.unpriced %}<a href="{{ url_for('inventory_page') }}" style="color:var(--danger)">{{ summary.unpriced }} פריטים בלי מחיר</a>{% else %}לפי המחירים{% endif %}</small></div>
       <div class="k"><small>שימוש ב{{ summary.month_label }}</small><b>{{ money(summary.month_cost) }}</b><small>{{ summary.month_uses }} שימושים</small></div>
       <div class="k{{ ' bad' if summary.to_order }}"><small>להזמין</small><b>{{ summary.to_order|length }}</b><small>מתחת למינימום</small></div>
     </div>
@@ -95,7 +95,7 @@
       </table></div>
     </div>
     {% endif %}
-    <p class="muted" style="margin:0;font-size:13px">השווי והעלות מחושבים לפי המחירים במסך <a href="{{ url_for('materials_page') }}">עלויות חומרים</a>. שימוש החודש = מה שנרשם בכרטסות מתחילת החודש.</p>
+    <p class="muted" style="margin:0;font-size:13px">השווי והעלות מחושבים לפי "מחיר לאריזה" של כל פריט במלאי, ואם אין - לפי <a href="{{ url_for('materials_page') }}">עלויות חומרים</a>. שימוש החודש = מה שנרשם בכרטסות מתחילת החודש.</p>
   </section>
 
   <div class="top">
