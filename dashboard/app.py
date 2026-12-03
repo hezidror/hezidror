@@ -2224,10 +2224,23 @@ def inventory_page():
                 if r[0] == touched:
                     r[9] = round(used_now, 3)
             _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
-        return redirect(url_for("inventory_page", q=f.get("q", "")))
-    items = inventory_status()
+        return redirect(url_for("inventory_page", q=f.get("q", ""), company=f.get("tab", "")))
+    all_items = inventory_status()
+    # לשונית לכל חברה: מציגים רק את הפריטים של החברה שנבחרה
+    tabs = {}
+    for it in all_items:
+        name = it["company"] or "ללא חברה"
+        t = tabs.setdefault(name, {"name": name, "count": 0, "low": 0})
+        t["count"] += 1
+        t["low"] += 1 if it["low"] else 0
+    tabs = sorted(tabs.values(), key=lambda t: (t["name"] == "ללא חברה", t["name"]))
+    company = request.args.get("company", "")
+    if company and company not in {t["name"] for t in tabs}:
+        company = ""
+    items = [it for it in all_items if not company or (it["company"] or "ללא חברה") == company]
     return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
+                           tabs=tabs, company=company, total=len(all_items),
                            low_count=sum(1 for it in items if it["low"]))
 
 

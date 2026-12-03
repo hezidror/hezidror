@@ -54,7 +54,7 @@
   {% for g in groups %}
   <section class="company" id="c{{ loop.index }}" data-low="{{ g.low }}">
     <div class="chead">
-      <h2>{{ g.company }}</h2>
+      <h2><a href="{{ url_for('inventory_page', company=g.company) }}" style="color:inherit;text-decoration:none">{{ g.company }} ←</a></h2>
       <span class="sub">{{ g.count }} פריטים · {{ qty(g.packs) }} אריזות{% if g.low %} · <span style="color:var(--danger)">{{ g.low }} נמוך</span>{% endif %}</span>
     </div>
     {% for m in g.materials %}
