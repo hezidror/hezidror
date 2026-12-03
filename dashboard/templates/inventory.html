@@ -8,7 +8,8 @@
   .sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .note { color: var(--muted); font-size: 14px; margin: 0; }
   .alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 12px; padding: 10px 14px; font-weight: 700; }
-  .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  @media (max-width: 560px) { .kinds { grid-template-columns: 1fr 1fr; } }
   .kinds a { font-size: 14px; }
   .kinds a { text-align: center; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); text-decoration: none; font-weight: 800; }
   .kinds a.on { border-color: var(--accent); color: var(--accent); }
@@ -67,6 +68,7 @@
       <a href="{{ url_for('inventory_page') }}" class="{{ '' if kind else 'on' }}">🎨 צבע רגיל וחומרים <small>{{ reg_count }}</small></a>
       <a href="{{ url_for('inventory_page', kind='noammonia') }}" class="{{ 'on' if kind == 'noammonia' else '' }}">🌿 ללא אמוניה <small>{{ na_count }}</small></a>
       <a href="{{ url_for('inventory_page', kind='rinse') }}" class="{{ 'on' if kind == 'rinse' else '' }}">💧 שטיפות <small>{{ rinse_count }}</small></a>
+      <a href="{{ url_for('inventory_page', kind='straight') }}" class="{{ 'on' if kind == 'straight' else '' }}">✨ החלקות <small>{{ straight_count }}</small></a>
     </nav>
     {% if tabs %}
     <nav class="ctabs" aria-label="חברות">
@@ -75,7 +77,7 @@
       {% endfor %}
     </nav>
     {% endif %}
-    <h2>{% if kind %}{{ 'שטיפות' if kind == 'rinse' else 'ללא אמוניה' }}{% if company %} · {{ company }}{% endif %}{% else %}{{ company if company else 'מה יש במספרה' }}{% endif %}</h2>
+    <h2>{% if kind %}{{ {'rinse': 'שטיפות', 'straight': 'החלקות', 'noammonia': 'ללא אמוניה'}[kind] }}{% if company %} · {{ company }}{% endif %}{% else %}{{ company if company else 'מה יש במספרה' }}{% endif %}</h2>
     <p class="note">כל שימוש שנרשם בכרטסת לקוח (חברה, מספר צבע וכמות) יורד לבד מהמלאי. השימוש נספר מתאריך הספירה האחרונה של הפריט.</p>
     {% if items %}
     <input class="search" id="q" type="search" placeholder="חיפוש: חברה, מספר צבע, חומר" value="{{ q }}" aria-label="חיפוש במלאי">
@@ -117,18 +119,20 @@
   </section>
 
   <section class="sec">
-    <h2>{{ {'noammonia': 'הוספת צבע ללא אמוניה', 'rinse': 'הוספת שטיפה'}.get(kind, 'הוספת פריט למלאי') }}</h2>
+    <h2>{{ {'noammonia': 'הוספת צבע ללא אמוניה', 'rinse': 'הוספת שטיפה', 'straight': 'הוספת החלקה'}.get(kind, 'הוספת פריט למלאי') }}</h2>
     <datalist id="ctypes"><option value="רגיל"><option value="ללא אמוניה"></datalist>
     <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
     <form class="add" method="post">
       <input type="hidden" name="action" value="add"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
-      {% if kind == 'rinse' %}<input type="hidden" name="material" value="שטיפה">
+      {% if kind == 'straight' %}<input type="hidden" name="material" value="החלקה">
+      {% elif kind == 'rinse' %}<input type="hidden" name="material" value="שטיפה">
       {% else %}<label>חומר<input name="material" list="mats" value="{{ 'צבע' if kind else '' }}" required></label>{% endif %}
       <label>חברה<input name="company" value="{{ company if company and company != 'ללא חברה' else '' }}"></label>
       {% if kind == 'noammonia' %}<input type="hidden" name="type" value="ללא אמוניה">
       {% elif kind == 'rinse' %}<label>סוג (רשות)<input name="type" placeholder="למשל טונר, גלוס"></label>
+      {% elif kind == 'straight' %}<label>סוג ההחלקה<input name="type" placeholder="למשל ברזילאית, קרטין, אורגנית"></label>
       {% else %}<label>סוג (רשות)<input name="type" list="ctypes" placeholder="רגיל"></label>{% endif %}
-      <label>מספר צבע<input name="number"></label>
+      {% if kind != 'straight' %}<label>מספר צבע<input name="number"></label>{% endif %}
       <label>כמות אריזות שלמות<input name="units" inputmode="decimal"></label>
       <label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>
       <label>גודל אריזה<input name="size" inputmode="decimal" required></label>
@@ -138,7 +142,7 @@
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <p class="note"><b>חומר</b> כמו בכרטסת: "צבע", "החלקה", "פסים", "חמצן". <b>מספר צבע</b> כמו שנרשם בכרטסת בשדה "מספר צבע" (6/00, 6.00 ו-600 נחשבים אותו מספר). לחמצן, ב"סוג" כותבים את סוג החמצן כמו בכרטסת (למשל 20vol). פריט בלי חברה או בלי מספר תופס את כל השימושים בחומר הזה.</p>
-    <p class="note">{% if kind == 'rinse' %}<b>שטיפות:</b> כל פריט שנוסף כאן נשמר כשטיפה. בכרטסת בוחרים טיפול שהשם שלו כולל "שטיפה", ושם נפתחים שדות החברה, המספר והכמות - והכמות יורדת מכאן.{% elif kind %}<b>ללא אמוניה:</b> כל פריט שנוסף כאן נשמר כצבע ללא אמוניה. שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מכאן.{% else %}<b>צבע ללא אמוניה</b> נמצא בדף נפרד (למעלה). כל הפריטים כאן נחשבים רגילים, גם אם לא נרשם להם סוג, ושימוש בצבע רגיל יורד מהם.{% endif %}</p>
+    <p class="note">{% if kind == 'straight' %}<b>החלקות:</b> כל פריט שנוסף כאן נשמר כהחלקה. רושמים חברה וסוג ההחלקה, כמו שנכתב בכרטסת בשדה "סוג החלקה". שימוש בכרטסת יורד מהפריט עם אותה חברה ואותו סוג (פריט בלי סוג תופס כל החלקה של החברה).{% elif kind == 'rinse' %}<b>שטיפות:</b> כל פריט שנוסף כאן נשמר כשטיפה. בכרטסת בוחרים טיפול שהשם שלו כולל "שטיפה", ושם נפתחים שדות החברה, המספר והכמות - והכמות יורדת מכאן.{% elif kind %}<b>ללא אמוניה:</b> כל פריט שנוסף כאן נשמר כצבע ללא אמוניה. שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מכאן.{% else %}<b>צבע ללא אמוניה</b> נמצא בדף נפרד (למעלה). כל הפריטים כאן נחשבים רגילים, גם אם לא נרשם להם סוג, ושימוש בצבע רגיל יורד מהם.{% endif %}</p>
     <p class="note"><b>שארית:</b> שפופרת פתוחה אפשר לרשום בגרמים (או במ"ל), למשל 3 אריזות שלמות ועוד 20 גרם, והאפליקציה תחשב לבד כמה אריזות זה. אפשר גם לכתוב ישר חלק של אריזה, כמו 3.5.</p>
     <p class="note"><b>קניתי עוד</b> מוסיף אריזות למה שנשאר. <b>ספירה מחדש</b> קובע כמה יש עכשיו, והשימוש נספר מהיום. שמירה של אותו חומר, חברה ומספר שוב מחליפה את הפריט.</p>
   </section>

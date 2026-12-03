@@ -2349,11 +2349,13 @@ def inventory_page():
         return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", "")))
     # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
     # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
-    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse") else ""
+    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight") else ""
     every = inventory_status()
     is_na = lambda it: "אמוניה" in (it.get("type") or "")
     is_rinse = lambda it: it["material"] == "שטיפה" or "שטיפה" in (it.get("type") or "")
-    kind_of = lambda it: "rinse" if is_rinse(it) else ("noammonia" if is_na(it) else "")
+    is_straight = lambda it: it["material"] == "החלקה"
+    kind_of = lambda it: ("straight" if is_straight(it) else "rinse" if is_rinse(it)
+                          else "noammonia" if is_na(it) else "")
     all_items = [it for it in every if kind_of(it) == kind]
     # לשונית לכל חברה: מציגים רק את הפריטים של החברה שנבחרה
     tabs = {}
@@ -2373,6 +2375,7 @@ def inventory_page():
                            tabs=tabs, company=company, total=len(all_items), kind=kind,
                            na_count=sum(1 for it in every if kind_of(it) == "noammonia"),
                            rinse_count=sum(1 for it in every if kind_of(it) == "rinse"),
+                           straight_count=sum(1 for it in every if kind_of(it) == "straight"),
                            reg_count=sum(1 for it in every if kind_of(it) == ""),
                            low_count=sum(1 for it in items if it["low"]))
 

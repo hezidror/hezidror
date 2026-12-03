@@ -120,7 +120,7 @@
         {% for it in m.entries %}
         {% set pct = (it.left / it.units * 100) if it.units else 0 %}
         <a class="cell{{ ' low' if it.low else '' }}" data-low="{{ 1 if it.low else 0 }}" href="{{ url_for('inventory_page', q=it.number or it.material) }}">
-          <span class="num">{{ it.number or 'כללי' }}</span>
+          <span class="num">{{ it.number or it.type or 'כללי' }}</span>
           <span class="left">{{ qty(it.left) }}</span>
           <small>מתוך {{ qty(it.units) }} · {{ "{:g}".format(it.size) }} {{ it.unit }}</small>
           <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
