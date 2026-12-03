@@ -72,9 +72,9 @@
     <div class="items" id="items">
       {% for it in items %}
       {% set pct = (it.left / it.units * 100) if it.units else 0 %}
-      <details class="item{{ ' low' if it.low else '' }}" data-s="{{ (it.material ~ ' ' ~ it.company ~ ' ' ~ it.number)|lower }}">
+      <details class="item{{ ' low' if it.low else '' }}" data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number)|lower }}">
         <summary>
-          <span class="name">{{ it.material }}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
+          <span class="name">{{ it.material }}{% if it.type %} {{ it.type }}{% endif %}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
           <span class="left"><b>{{ qty(it.left) }}</b><small>אריזות</small></span>
           <span class="sub">אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ לאריזה{% endif %}</span>
           <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
@@ -108,12 +108,14 @@
 
   <section class="sec">
     <h2>הוספת פריט למלאי</h2>
+    <datalist id="ctypes"><option value="רגיל"><option value="ללא אמוניה"></datalist>
     <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
     <form class="add" method="post">
       <input type="hidden" name="action" value="add"><input type="hidden" name="tab" value="{{ company }}">
       <label>חומר<input name="material" list="mats" required></label>
       <label>חברה<input name="company" value="{{ company if company and company != 'ללא חברה' else '' }}"></label>
-      <label>מספר צבע / סוג<input name="number"></label>
+      <label>סוג<input name="type" list="ctypes" placeholder="רגיל / ללא אמוניה"></label>
+      <label>מספר צבע<input name="number"></label>
       <label>כמות אריזות שלמות<input name="units" inputmode="decimal"></label>
       <label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>
       <label>גודל אריזה<input name="size" inputmode="decimal" required></label>
@@ -123,6 +125,7 @@
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <p class="note"><b>חומר</b> כמו בכרטסת: "צבע", "החלקה", "פסים", "חמצן". <b>מספר צבע</b> כמו שנרשם בכרטסת בשדה "מספר צבע" (6/00, 6.00 ו-600 נחשבים אותו מספר). לחמצן, ב"סוג" כותבים את סוג החמצן כמו בכרטסת (למשל 20vol). פריט בלי חברה או בלי מספר תופס את כל השימושים בחומר הזה.</p>
+    <p class="note"><b>סוג:</b> "רגיל" או "ללא אמוניה". שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מהפריט ללא אמוניה, וכל צבע אחר - מהרגיל. אותו מספר צבע יכול להופיע פעמיים, פעם לכל סוג.</p>
     <p class="note"><b>שארית:</b> שפופרת פתוחה אפשר לרשום בגרמים (או במ"ל), למשל 3 אריזות שלמות ועוד 20 גרם, והאפליקציה תחשב לבד כמה אריזות זה. אפשר גם לכתוב ישר חלק של אריזה, כמו 3.5.</p>
     <p class="note"><b>קניתי עוד</b> מוסיף אריזות למה שנשאר. <b>ספירה מחדש</b> קובע כמה יש עכשיו, והשימוש נספר מהיום. שמירה של אותו חומר, חברה ומספר שוב מחליפה את הפריט.</p>
   </section>

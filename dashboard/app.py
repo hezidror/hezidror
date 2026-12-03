@@ -72,7 +72,7 @@ MATERIALS_TAB = "Materials"
 MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 # מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
 INVENTORY_TAB = "Inventory"
-INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:K1000"
+INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:L1000"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -87,7 +87,7 @@ TAB_HEADERS = {
     TAX_SETTINGS_TAB: ["Key", "Value"],
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
     INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
-                    "UsedAtCount", "PackPrice"],
+                    "UsedAtCount", "PackPrice", "Type"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -2012,6 +2012,21 @@ def _loose_match(a, b):
     return bool(a and b and (a in b or b in a))
 
 
+def type_matches(item_type, ctype):
+    """סוג החומר: "רגיל" מתאים לכל מה שאינו ללא אמוניה; "ללא אמוניה" רק לטיפול
+    או סוג שמזכיר אמוניה; סוג אחר - התאמה חלקית; בלי סוג - מתאים להכל.
+    ctype = מה שנכתב ב"סוג" בכרטסת + שם הטיפול (למשל "צבע ללא אמוניה")."""
+    it = (item_type or "").strip()
+    if not it:
+        return True
+    ct = ctype or ""
+    if "אמוניה" in it:
+        return "אמוניה" in ct
+    if it == "רגיל":
+        return "אמוניה" not in ct
+    return _loose_match(it, ct)
+
+
 def find_material(materials, name, company, mtype=""):
     """עדיפות: חברה+סוג, חברה, סוג, כללי (בלי חברה ובלי סוג)."""
     rows = [x for x in materials if x["material"] == name]
@@ -2020,7 +2035,7 @@ def find_material(materials, name, company, mtype=""):
     def score(x):
         if x["company"] and not _loose_match(x["company"], company):
             return -1
-        if x["type"] and not _loose_match(x["type"], mtype):
+        if x["type"] and not type_matches(x["type"], mtype):
             return -1
         return (2 if x["company"] else 0) + (1 if x["type"] else 0)
     best = max(rows, key=score)
@@ -2044,7 +2059,8 @@ def materials_cost_by_month(year):
             for field, mat in (("amount", bases[0] if bases else ""), ("oxidant_amount", "חמצן")):
                 q = parse_qty(d.get(field, ""))
                 code = d.get("number") if field == "amount" else d.get("oxidant_type")
-                pu = (price_per_unit(materials, inv_prices, mat, d.get("company", ""), code or "", d.get("type_detail", ""))
+                mt = f'{d.get("type_detail", "")} {entry.get("treatment_type", "")}' if field == "amount" else ""
+                pu = (price_per_unit(materials, inv_prices, mat, d.get("company", ""), code or "", mt)
                       if q and mat else None)
                 m = {"per_unit": pu} if pu is not None else None
                 if m:
@@ -2104,7 +2120,7 @@ def norm_code(v):
 
 def inventory_prices():
     """מחירים ליחידה (גרם / מ"ל) מהמלאי, לפריטים שהוזן להם מחיר לאריזה."""
-    return [{"material": it["material"], "company": it["company"], "number": it["number"],
+    return [{"material": it["material"], "company": it["company"], "number": it["number"], "type": it["type"],
              "per_unit": it["pack_price"] / it["base"]}
             for it in load_inventory() if it["pack_price"] and it["base"]]
 
@@ -2114,12 +2130,13 @@ def price_per_unit(materials, inv_prices, material, company, number, mtype=""):
     (חברה + סוג), ולבסוף מחיר כללי של החומר באותה חברה או בכלל."""
     for p in inv_prices:
         if p["material"] == material and (not p["company"] or _loose_match(p["company"], company)) \
-                and p["number"] and norm_code(p["number"]) == norm_code(number):
+                and p["number"] and norm_code(p["number"]) == norm_code(number) and type_matches(p.get("type"), mtype):
             return p["per_unit"]
     m = find_material(materials, material, company, mtype)
     if m:
         return m["per_unit"]
     same = [x for x in materials if x["material"] == material and (not x["company"] or _loose_match(x["company"], company))]
+    same = [x for x in same if type_matches(x["type"], mtype)] or same
     if same:
         return min(same, key=lambda x: (0 if x["company"] else 1, 0 if not x["type"] else 1))["per_unit"]
     for p in inv_prices:  # מחיר של חומר זהה באותה חברה, בלי התאמת מספר
@@ -2145,7 +2162,7 @@ def color_sort_key(number):
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
-        r = list(r) + [""] * (11 - len(r))
+        r = list(r) + [""] * (12 - len(r))
         units, size = _num(r[4]), _num(r[5])
         if not r[0] or not r[1] or units is None or not size:
             continue
@@ -2156,12 +2173,15 @@ def load_inventory():
                     # כמה כבר נוצל (בכל הזמנים) ברגע הספירה - השימוש מאז = מה שנוצל מעבר לזה
                     "used_at_count": _num(r[9]),
                     # מחיר לאריזה (רשות) - לשווי המלאי ולעלות החומרים בכרטסת
-                    "pack_price": _num(r[10])})
+                    "pack_price": _num(r[10]),
+                    "type": (r[11] or "").strip()})
     return out
 
 
-def _inventory_match(item, material, company, code):
+def _inventory_match(item, material, company, code, ctype=""):
     if item["material"] != material:
+        return False
+    if not type_matches(item.get("type"), ctype):
         return False
     if item["company"] and not _loose_match(item["company"], company):
         return False
@@ -2179,7 +2199,7 @@ def inventory_status():
     if not items:
         return items
     # הפריט הכי מדויק מקבל את השימוש: עם חברה ומספר לפני כללי
-    specificity = lambda it: (2 if it["number"] else 0) + (1 if it["company"] else 0)
+    specificity = lambda it: (4 if it["number"] else 0) + (2 if it["type"] else 0) + (1 if it["company"] else 0)
     ordered = sorted(items, key=specificity, reverse=True)
     for (client, date), entry in load_client_notes().items():
         bases = material_bases(entry.get("treatment_type", ""))
@@ -2187,15 +2207,16 @@ def inventory_status():
         for d in entry.get("details") or []:
             # כמות החומר: מספר צבע (או סוג, כשאין מספר); כמות חמצן: סוג החמצן
             uses = []
+            ctype = f'{d.get("type_detail", "")} {entry.get("treatment_type", "")}'
             if base:
-                uses.append((base, d.get("company", ""), d.get("number") or d.get("type_detail", ""), d.get("amount", "")))
-            uses.append(("חמצן", d.get("company", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", "")))
-            for material, company, code, qty_text in uses:
+                uses.append((base, d.get("company", ""), d.get("number") or d.get("type_detail", ""), d.get("amount", ""), ctype))
+            uses.append(("חמצן", d.get("company", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", ""), ""))
+            for material, company, code, qty_text, ctype in uses:
                 q = parse_qty(qty_text)
                 if not q:
                     continue
                 for it in ordered:
-                    if _inventory_match(it, material, company, code):
+                    if _inventory_match(it, material, company, code, ctype):
                         it["used_all"] += q
                         if date >= it["counted_at"]:
                             it["uses"].append({"date": date, "client": client, "qty": q})
@@ -2209,7 +2230,7 @@ def inventory_status():
         it["left_amount"] = it["units"] * it["base"] - it["used"]
         it["low"] = it["min"] is not None and it["left"] <= it["min"]
         it["uses"].sort(key=lambda u: u["date"], reverse=True)
-    return sorted(items, key=lambda it: (it["material"], it["company"], color_sort_key(it["number"])))
+    return sorted(items, key=lambda it: (it["material"], it["company"], it["type"], color_sort_key(it["number"])))
 
 
 @app.route("/app/inventory", methods=["GET", "POST"])
@@ -2218,7 +2239,7 @@ def inventory_page():
     if request.method == "POST":
         f = request.form
         action = f.get("action")
-        rows = [list(r) + [""] * (11 - len(r)) for r in
+        rows = [list(r) + [""] * (12 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
         today = local_now().strftime("%Y-%m-%d")
@@ -2259,6 +2280,7 @@ def inventory_page():
             material = normalize_treatment_name(f.get("material", ""))
             company = normalize_treatment_name(f.get("company", ""))
             number = normalize_treatment_name(f.get("number", ""))
+            itype = normalize_treatment_name(f.get("type", ""))
             units, size = _money(f.get("units")), _money(f.get("size"))
             extra = _money(f.get("extra"))
             unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
@@ -2276,7 +2298,7 @@ def inventory_page():
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
                 return redirect(url_for("inventory_page", company=f.get("tab", "")))
             same = lambda r: (r[1] == material and r[2].strip().lower() == company.lower()
-                              and norm_code(r[3]) == norm_code(number))
+                              and norm_code(r[3]) == norm_code(number) and (r[11] or "").strip() == itype)
             existing = next((r for r in rows if same(r)), None)
             if existing:
                 # המספר כבר במלאי: מוסיפים את הכמות למה שנשאר, באותה שורה
@@ -2297,7 +2319,7 @@ def inventory_page():
                 touched = uuid.uuid4().hex[:10]
                 rows.append([touched, material, company, number, units, size, unit, today,
                              "" if min_units is None else min_units, "",
-                             "" if pack_price is None else pack_price])
+                             "" if pack_price is None else pack_price, itype])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         if touched:
@@ -2340,7 +2362,7 @@ def inventory_summary_page():
         if it["pack_price"]:
             it["per_unit"] = it["pack_price"] / it["base"]
         else:
-            it["per_unit"] = price_per_unit(materials, [], it["material"], it["company"], it["number"], it["number"])
+            it["per_unit"] = price_per_unit(materials, [], it["material"], it["company"], it["number"], it["type"] or "רגיל")
         price = it["per_unit"] is not None
         it["value"] = max(it["left_amount"], 0) * it["per_unit"] if price else None
         it["month_used"] = sum(u["qty"] for u in it["uses"] if u["date"].startswith(month))
@@ -2348,7 +2370,7 @@ def inventory_summary_page():
     companies = {}
     for it in items:
         comp = companies.setdefault(it["company"] or "ללא חברה", {})
-        g = comp.setdefault(it["material"], {"entries": [], "packs": 0.0, "amount": 0.0, "low": 0, "value": 0.0,
+        g = comp.setdefault((it["material"] + " " + it["type"]).strip(), {"entries": [], "packs": 0.0, "amount": 0.0, "low": 0, "value": 0.0,
                                              "small": "גרם" if it["unit"] in ("גרם", "ק\"ג") else "מ\"ל"})
         g["entries"].append(it)
         g["packs"] += max(it["left"], 0)
@@ -2365,7 +2387,8 @@ def inventory_summary_page():
                        "count": sum(len(m["entries"]) for m in mats), "value": sum(m["value"] for m in mats)})
     by_material = {}
     for it in items:
-        b = by_material.setdefault(it["material"], {"material": it["material"], "count": 0, "packs": 0.0,
+        key = (it["material"] + " " + it["type"]).strip()
+        b = by_material.setdefault(key, {"material": key, "count": 0, "packs": 0.0,
                                                     "amount": 0.0, "value": 0.0, "month_used": 0.0,
                                                     "small": "גרם" if it["unit"] in ("גרם", "ק\"ג") else "מ\"ל"})
         b["count"] += 1

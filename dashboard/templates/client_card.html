@@ -232,11 +232,12 @@ const INV_PRICES = {{ inv_prices|tojson }};
 const normCode = (v) => String(v || "").toLowerCase().replace(/[\s/.\-_,]/g, "");
 // עלות לגרם/מ"ל: מחיר מהמלאי (חברה + מספר), אחר כך עלויות חומרים, אחר כך מחיר כללי
 function findPrice(name, company, code, type) {
-  const inv = INV_PRICES.find(p => p.material === name && (!p.company || loose(p.company, company)) && p.number && normCode(p.number) === normCode(code));
+  const inv = INV_PRICES.find(p => p.material === name && (!p.company || loose(p.company, company)) && p.number && normCode(p.number) === normCode(code) && typeMatches(p.type, type));
   if (inv) return inv.per_unit;
   const m = findMaterial(name, company, type);
   if (m) return m.per_unit;
-  const same = MATERIALS.filter(x => x.material === name && (!x.company || loose(x.company, company)));
+  let same = MATERIALS.filter(x => x.material === name && (!x.company || loose(x.company, company)));
+  const typed = same.filter(x => typeMatches(x.type, type)); if (typed.length) same = typed;
   if (same.length) return same.sort((a, b) => (b.company ? 1 : 0) - (a.company ? 1 : 0))[0].per_unit;
   const anyInv = INV_PRICES.find(p => p.material === name && (!p.company || loose(p.company, company)));
   return anyInv ? anyInv.per_unit : null;
@@ -250,13 +251,21 @@ function parseQty(text) {
   const unit = m[2].replace(/[.'׳]/g, "");
   return parseFloat(m[1]) * (UNIT_F[unit] || 1);
 }
+// "רגיל" = כל מה שאינו ללא אמוניה; "ללא אמוניה" = כשהטיפול או הסוג מזכירים אמוניה
+function typeMatches(itemType, ctype) {
+  const it = String(itemType || "").trim(), ct = String(ctype || "");
+  if (!it) return true;
+  if (it.includes("אמוניה")) return ct.includes("אמוניה");
+  if (it === "רגיל") return !ct.includes("אמוניה");
+  return loose(it, ct);
+}
 const loose = (a, b) => { a = String(a || "").trim(); b = String(b || "").trim(); return !!(a && b && (a.includes(b) || b.includes(a))); };
 // עדיפות: חברה+סוג, חברה, סוג, כללי
 function findMaterial(name, company, type) {
   let best = null, bestScore = -1;
   MATERIALS.filter(x => x.material === name).forEach(x => {
     if (x.company && !loose(x.company, company)) return;
-    if (x.type && !loose(x.type, type)) return;
+    if (x.type && !typeMatches(x.type, type)) return;
     const sc = (x.company ? 2 : 0) + (x.type ? 1 : 0);
     if (sc > bestScore) { best = x; bestScore = sc; }
   });
@@ -275,7 +284,7 @@ function visitCost(card) {
       const q = parseQty(inp.value);
       if (!q) return;
       const codeInp = row.querySelector('input[name="' + (field === "amount" ? "number" : "oxidant_type") + '"]');
-      const pu = findPrice(mat, company, codeInp ? codeInp.value : "", field === "amount" ? mtype : "");
+      const pu = findPrice(mat, company, codeInp ? codeInp.value : "", field === "amount" ? (mtype + " " + type) : "");
       if (pu == null) { missing.add(mat); return; }
       cost += q * pu; used++;
     });
