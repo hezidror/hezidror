@@ -8,6 +8,7 @@
   .sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .note { color: var(--muted); font-size: 14px; margin: 0; }
   .alert { border: 1px solid var(--danger); color: var(--danger); border-radius: 12px; padding: 10px 14px; font-weight: 700; }
+  .dupbar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 12px; margin: 0; }
   .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   @media (max-width: 560px) { .kinds { grid-template-columns: 1fr 1fr; } }
   .kinds a { font-size: 14px; }
@@ -64,6 +65,10 @@
   {% if low_count %}<div class="alert">⚠️ {{ low_count }} פריטים הגיעו לכמות המינימום ואפשר להזמין</div>{% endif %}
 
   <section class="sec">
+    {% if dup_count %}
+    <form method="post" class="dupbar"><input type="hidden" name="action" value="merge"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
+      <span>יש {{ dup_count }} שורות כפולות (אותו מספר צבע פעמיים).</span><button class="btn-gold" type="submit">איחוד לשורה אחת</button></form>
+    {% endif %}
     <nav class="kinds" aria-label="סוג מלאי">
       <a href="{{ url_for('inventory_page') }}" class="{{ '' if kind else 'on' }}">🎨 צבע רגיל וחומרים <small>{{ reg_count }}</small></a>
       <a href="{{ url_for('inventory_page', kind='noammonia') }}" class="{{ 'on' if kind == 'noammonia' else '' }}">🌿 ללא אמוניה <small>{{ na_count }}</small></a>

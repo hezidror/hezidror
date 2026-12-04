@@ -2178,6 +2178,53 @@ def color_sort_key(number):
     return (0 if is_base else 1, level, tone, text)
 
 
+def inv_key(material, company, number, itype):
+    """זהות של פריט במלאי, סלחנית: בלי רווחים/אותיות גדולות בחברה, מספר צבע
+    בלי / . -, ו"רגיל" = בלי סוג. אותו מפתח = אותו פריט (שורה אחת)."""
+    t = re.sub(r"\s+", " ", (itype or "").strip()).lower()
+    if t in ("", "רגיל"):
+        t = ""
+    elif "אמוניה" in t:
+        t = "ללא אמוניה"
+    return ((material or "").strip(), re.sub(r"\s+", "", company or "").lower(), norm_code(number), t)
+
+
+def merge_duplicate_rows(rows, status):
+    """מאחד שורות כפולות (אותו מפתח) לשורה אחת: הכמויות שנשארו מתחברות,
+    לפי גודל האריזה של השורה הראשונה. מחזיר (rows, מזהי שורות שאוחדו)."""
+    groups = {}
+    for r in rows:
+        groups.setdefault(inv_key(r[1], r[2], r[3], r[11]), []).append(r)
+    out, merged = [], []
+    for r in rows:
+        g = groups[inv_key(r[1], r[2], r[3], r[11])]
+        if len(g) == 1:
+            out.append(r)
+            continue
+        if r is not g[0]:
+            continue  # השורות הנוספות נבלעות בראשונה
+        first = g[0]
+        unit = first[6] if first[6] in MATERIAL_UNITS else "גרם"
+        base = (_num(first[5]) or 1) * MATERIAL_UNITS[unit]
+        amount = 0.0
+        for x in g:
+            st = status.get(x[0])
+            if st:
+                amount += max(st["left_amount"], 0)
+            else:
+                xu = x[6] if x[6] in MATERIAL_UNITS else "גרם"
+                amount += (_num(x[4]) or 0) * (_num(x[5]) or 0) * MATERIAL_UNITS[xu]
+            if not first[8] and x[8]:
+                first[8] = x[8]   # מינימום
+            if not first[10] and x[10]:
+                first[10] = x[10]  # מחיר לאריזה
+        first[4] = round(amount / base, 3)
+        first[7] = local_now().strftime("%Y-%m-%d")
+        out.append(first)
+        merged.append(first[0])
+    return out, merged
+
+
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
@@ -2265,9 +2312,15 @@ def inventory_page():
         go_tab = f.get("tab", "")
         today = local_now().strftime("%Y-%m-%d")
         status = {it["id"]: it for it in inventory_status()}
+        # שורות כפולות (אותו חומר, חברה, מספר וסוג) מתאחדות לשורה אחת
+        rows, merged_ids = merge_duplicate_rows(rows, status)
+        if f.get("action") == "merge":
+            flash(f"אוחדו {len(merged_ids)} פריטים כפולים." if merged_ids else "אין פריטים כפולים.")
         if action == "delete":
             rows = [r for r in rows if r[0] != f.get("id")]
             flash("הפריט נמחק מהמלאי.")
+        elif action == "merge":
+            pass  # האיחוד כבר נעשה למעלה
         elif action == "price":
             price = _money(f.get("pack_price"))
             for r in rows:
@@ -2319,8 +2372,8 @@ def inventory_page():
             if not material or units is None or not size or units < 0 or size <= 0:
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
                 return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
-            same = lambda r: (r[1] == material and r[2].strip().lower() == company.lower()
-                              and norm_code(r[3]) == norm_code(number) and (r[11] or "").strip() == itype)
+            key = inv_key(material, company, number, itype)
+            same = lambda r: inv_key(r[1], r[2], r[3], r[11]) == key
             existing = next((r for r in rows if same(r)), None)
             if existing:
                 # המספר כבר במלאי: מוסיפים את הכמות למה שנשאר, באותה שורה
@@ -2344,18 +2397,24 @@ def inventory_page():
                              "" if pack_price is None else pack_price, itype])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
-        if touched:
-            # נקודת ייחוס: כל מה שנוצל עד עכשיו כבר "בפנים" בספירה הזו
-            used_now = next((it["used_all"] for it in inventory_status() if it["id"] == touched), 0.0)
+        reset = set(merged_ids) | ({touched} if touched else set())
+        if reset:
+            # נקודת ייחוס: כל מה שנוצל עד עכשיו כבר "בפנים" בכמות שנשמרה
+            used = {it["id"]: it["used_all"] for it in inventory_status()}
             for r in rows:
-                if r[0] == touched:
-                    r[9] = round(used_now, 3)
+                if r[0] in reset:
+                    r[9] = round(used.get(r[0], 0.0), 3)
             _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", "")))
     # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
     # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
     kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight") else ""
     every = inventory_status()
+    keys = {}
+    for it in every:
+        k = inv_key(it["material"], it["company"], it["number"], it["type"])
+        keys[k] = keys.get(k, 0) + 1
+    dup_count = sum(n - 1 for n in keys.values() if n > 1)
     is_na = lambda it: "אמוניה" in (it.get("type") or "")
     is_rinse = lambda it: it["material"] == "שטיפה" or "שטיפה" in (it.get("type") or "")
     is_straight = lambda it: it["material"] == "החלקה"
@@ -2377,7 +2436,7 @@ def inventory_page():
     items = [it for it in all_items if not company or (it["company"] or "ללא חברה") == company]
     return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
-                           tabs=tabs, company=company, total=len(all_items), kind=kind,
+                           tabs=tabs, company=company, total=len(all_items), kind=kind, dup_count=dup_count,
                            na_count=sum(1 for it in every if kind_of(it) == "noammonia"),
                            rinse_count=sum(1 for it in every if kind_of(it) == "rinse"),
                            straight_count=sum(1 for it in every if kind_of(it) == "straight"),
