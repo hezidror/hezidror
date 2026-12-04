@@ -1663,6 +1663,29 @@ def save_daily_total(day, cash, credit, note, delete=False, notax=None):
     _daily_rows_cache["fetched_at"] = datetime.datetime.utcnow()
 
 
+def tax_shares(year):
+    """לכל חודש: שיעור המע"מ, וחלק המיסים הישירים (ביטוח לאומי + מס הכנסה) מכל
+    שקל הכנסה נטו - לפי החישוב של מסך הכספים לאותו חודש (כולל ההוצאות)."""
+    try:
+        s, months, _y, _e, _o = finance_year(year)
+    except Exception:
+        return {}, fin.DEFAULT_SETTINGS["vat_rate"]
+    shares = {}
+    for m in months:
+        shares[m["ym"]] = ((m["bl"] + m["income_tax"]) / m["income_net"]) if m["income_net"] > 0 else 0.0
+    return shares, s["vat_rate"]
+
+
+def net_of_taxes(entry, share, vat_rate):
+    """נקי ממיסים ליום: מזומן + אשראי בלי מע"מ, פחות החלק היחסי של ביטוח לאומי
+    ומס הכנסה, ועוד ההכנסה ללא מס (שלא ממוסה). לפני הוצאות."""
+    if not entry:
+        return None
+    taxable = entry["amount"]  # מזומן + אשראי (או סכום ישן)
+    net = taxable / (1 + vat_rate / 100)
+    return net * (1 - share) + (entry["notax"] or 0)
+
+
 def _diff(actual, cal):
     return None if actual is None else actual - cal
 
@@ -1738,6 +1761,12 @@ def daily_page():
             m_act += a["total"]
             m_act_cal += c["amount"]
 
+    # נקי ממיסים: לפי שיעורי המס של כל חודש במסך הכספים
+    shares, vat_rate = tax_shares(year)
+    for r in m_rows:
+        r["net"] = net_of_taxes(actual.get(r["date"]), shares.get(r["date"][:7], 0.0), vat_rate)
+    m_net = sum(r["net"] for r in m_rows if r["net"] is not None)
+
     # סיכום שנתי לפי חודשים
     y_rows, y_cal, y_act, y_act_cal = [], 0.0, 0.0, 0.0
     for m in range(1, 13):
@@ -1753,7 +1782,9 @@ def daily_page():
                        "cash": sum((actual[d]["cash"] or 0) for d in days_with_actual) if days_with_actual else None,
                        "notax": sum((a["notax"] or 0) for d2, a in all_daily.items() if d2.startswith(key)) or None,
                        "credit": sum((actual[d]["credit"] or 0) for d in days_with_actual) if days_with_actual else None,
-                       "diff": (a_sum - a_cal) if days_with_actual else None})
+                       "diff": (a_sum - a_cal) if days_with_actual else None,
+                       "net": sum(net_of_taxes(actual[d], shares.get(key, 0.0), vat_rate) for d in days_with_actual)
+                              if days_with_actual else None})
         y_cal += c_sum
         y_act += a_sum
         y_act_cal += a_cal
@@ -1764,6 +1795,7 @@ def daily_page():
         "daily.html",
         day=day_key, day_label=f"{HEB_DAYS[day.weekday()]} {day.strftime('%d/%m/%Y')}",
         notax_by_day={d: a["notax"] for d, a in all_daily.items() if a["notax"]},
+        m_net=m_net, day_net=net_of_taxes(entry, shares.get(day_key[:7], 0.0), vat_rate),
         is_today=day == today, is_future=day > today,
         cal_day=cal_day, entry=entry,
         day_diff=_diff(entry["total"] if entry else None, cal_day["amount"]),
@@ -1772,7 +1804,7 @@ def daily_page():
         m_rows=m_rows, m_cal=m_cal, m_act=m_act, m_cash=m_cash, m_credit=m_credit, m_notax=m_notax, m_diff=(m_act - m_act_cal) if any(r["actual"] is not None for r in m_rows) else None,
         year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act,
         y_cash=sum(r["cash"] or 0 for r in y_rows), y_credit=sum(r["credit"] or 0 for r in y_rows),
-        y_notax=sum(r["notax"] or 0 for r in y_rows), y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
+        y_notax=sum(r["notax"] or 0 for r in y_rows), y_net=sum(r["net"] or 0 for r in y_rows), y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
     )
 
 

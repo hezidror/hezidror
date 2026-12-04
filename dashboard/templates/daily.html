@@ -16,7 +16,8 @@
   .wrap h2 { font-family: var(--font-head); margin: 0; font-size: 20px; }
   .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .bar input[type=date] { flex: 1 1 150px; min-width: 0; padding: 10px 12px; border-radius: 12px; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  td.net { color: var(--accent); font-weight: 700; }
   .stat { background: var(--surface); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .stat small { color: var(--muted); font-size: 13px; }
   .stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
@@ -40,7 +41,7 @@
   .note-cell { color: var(--muted); font-size: 13px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   a.daylink { color: var(--ink); text-decoration: none; }
   a.daylink:hover { color: var(--accent); }
-  @media (max-width: 520px) { .stats { grid-template-columns: 1fr 1fr; } .stats .stat:last-child { grid-column: span 2; } .pay { grid-template-columns: 1fr 1fr; } .pay label:first-child { grid-column: span 2; } .sum { grid-column: span 2; flex-direction: row; justify-content: center; gap: 10px; padding: 0; } .hide-sm { display: none; } th, td { padding: 8px 6px; font-size: 13px; } }
+  @media (max-width: 520px) { .stats { grid-template-columns: 1fr 1fr; } .pay { grid-template-columns: 1fr 1fr; } .pay label:first-child { grid-column: span 2; } .sum { grid-column: span 2; flex-direction: row; justify-content: center; gap: 10px; padding: 0; } .hide-sm { display: none; } th, td { padding: 8px 6px; font-size: 13px; } }
 </style>
 {% endblock %}
 {% block body %}
@@ -65,6 +66,7 @@
     <div class="stats">
       <div class="stat"><small>לפי היומן</small><b>{{ money(cal_day.amount) }}</b><small>{{ cal_day.count }} תורים</small></div>
       <div class="stat"><small>סה"כ הכנסות</small><b>{% if entry %}{{ money(entry.total) }}{% else %}<span class="muted">—</span>{% endif %}</b><small>{% if entry and not entry.legacy %}{% if entry.notax %}ללא מס {{ money(entry.notax) }} · {% endif %}מזומן {{ money(entry.cash or 0) }} · אשראי {{ money(entry.credit or 0) }}{% elif entry %}נרשם{% else %}עוד לא נרשם{% endif %}</small></div>
+      <div class="stat"><small>נקי ממיסים</small><b>{% if day_net is not none %}{{ money(day_net) }}{% else %}<span class="muted">—</span>{% endif %}</b><small>הערכה, לפני הוצאות</small></div>
       <div class="stat"><small>הפרש</small><b>{{ diff(day_diff) }}</b><small>סה"כ הכנסות פחות יומן</small></div>
     </div>
 
@@ -109,7 +111,7 @@
     {% if m_rows %}
     <div class="tbl">
       <table>
-        <thead><tr><th>יום</th><th class="num">יומן</th><th class="num">ללא מס</th><th class="num">מזומן</th><th class="num">אשראי</th><th class="num">סה"כ</th><th class="num">הפרש</th><th class="hide-sm">הערה</th></tr></thead>
+        <thead><tr><th>יום</th><th class="num">יומן</th><th class="num">ללא מס</th><th class="num">מזומן</th><th class="num">אשראי</th><th class="num">סה"כ</th><th class="num">נקי ממיסים</th><th class="num">הפרש</th><th class="hide-sm">הערה</th></tr></thead>
         <tbody>
           {% for r in m_rows %}
           <tr class="{{ 'sel' if r.date == day else '' }}">
@@ -119,15 +121,16 @@
             <td class="num">{{ opt(r.cash) }}</td>
             <td class="num">{{ opt(r.credit) }}</td>
             <td class="num">{{ opt(r.total) }}</td>
+            <td class="num net">{{ opt(r.net) }}</td>
             <td class="num">{{ diff(r.diff) }}</td>
             <td class="hide-sm note-cell" title="{{ r.note }}">{{ r.note }}</td>
           </tr>
           {% endfor %}
         </tbody>
-        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(m_cal) }}</td><td class="num">{{ money(m_notax) }}</td><td class="num">{{ money(m_cash) }}</td><td class="num">{{ money(m_credit) }}</td><td class="num">{{ money(m_act) }}</td><td class="num">{{ diff(m_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
+        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(m_cal) }}</td><td class="num">{{ money(m_notax) }}</td><td class="num">{{ money(m_cash) }}</td><td class="num">{{ money(m_credit) }}</td><td class="num">{{ money(m_act) }}</td><td class="num net">{{ money(m_net) }}</td><td class="num">{{ diff(m_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
       </table>
     </div>
-    <p class="muted" style="margin:0;font-size:13px">ההפרש משווה את סה"כ ההכנסות מול היומן, רק בימים שנרשמו. הכנסה ללא מס נספרת כרגיל, ורק בחישובי המס (מסך הכספים) היא לא נכנסת. לחיצה על יום פותחת אותו לעריכה.</p>
+    <p class="muted" style="margin:0;font-size:13px">ההפרש משווה את סה"כ ההכנסות מול היומן, רק בימים שנרשמו. הכנסה ללא מס נספרת כרגיל, ורק בחישובי המס (מסך הכספים) היא לא נכנסת. <b>נקי ממיסים</b> = מזומן ואשראי בלי מע"מ, פחות ביטוח לאומי ומס הכנסה לפי השיעור של אותו חודש במסך הכספים, ועוד ההכנסה ללא מס. לפני הוצאות, והערכה בלבד. לחיצה על יום פותחת אותו לעריכה.</p>
     {% else %}
     <p class="muted" style="margin:0">אין תורים או סכומים בחודש הזה.</p>
     {% endif %}
@@ -138,7 +141,7 @@
     {% if y_rows %}
     <div class="tbl">
       <table>
-        <thead><tr><th>חודש</th><th class="num">יומן</th><th class="num">ללא מס</th><th class="num">מזומן</th><th class="num">אשראי</th><th class="num">סה"כ</th><th class="num">הפרש</th><th class="num hide-sm">ימים</th></tr></thead>
+        <thead><tr><th>חודש</th><th class="num">יומן</th><th class="num">ללא מס</th><th class="num">מזומן</th><th class="num">אשראי</th><th class="num">סה"כ</th><th class="num">נקי ממיסים</th><th class="num">הפרש</th><th class="num hide-sm">ימים</th></tr></thead>
         <tbody>
           {% for r in y_rows %}
           <tr class="{{ 'sel' if r.month == month else '' }}">
@@ -148,12 +151,13 @@
             <td class="num">{{ opt(r.cash) }}</td>
             <td class="num">{{ opt(r.credit) }}</td>
             <td class="num">{{ opt(r.actual) }}</td>
+            <td class="num net">{{ opt(r.net) }}</td>
             <td class="num">{{ diff(r.diff) }}</td>
             <td class="num hide-sm">{{ r.days }}</td>
           </tr>
           {% endfor %}
         </tbody>
-        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y_cal) }}</td><td class="num">{{ money(y_notax) }}</td><td class="num">{{ money(y_cash) }}</td><td class="num">{{ money(y_credit) }}</td><td class="num">{{ money(y_act) }}</td><td class="num">{{ diff(y_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
+        <tfoot><tr><td>סה"כ</td><td class="num">{{ money(y_cal) }}</td><td class="num">{{ money(y_notax) }}</td><td class="num">{{ money(y_cash) }}</td><td class="num">{{ money(y_credit) }}</td><td class="num">{{ money(y_act) }}</td><td class="num net">{{ money(y_net) }}</td><td class="num">{{ diff(y_diff) }}</td><td class="hide-sm"></td></tr></tfoot>
       </table>
     </div>
     {% else %}
