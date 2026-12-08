@@ -125,6 +125,8 @@
         {% for detail in row.details %}
         <div class="detail-row" style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-bottom:10px;">
           <input type="hidden" name="detail_date" value="{{ row.date }}">
+          <input type="hidden" name="material" value="{{ detail.get('material', '') }}">
+          <span class="row-tag" hidden></span>
           {% for key in ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount"] %}
           <span class="field" data-field="{{ key }}" style="display:flex; flex-direction:column; gap:3px;">
             <label class="muted" style="font-size:12px;"></label>
@@ -143,6 +145,7 @@
               style="padding:6px 12px; border-radius:8px; border:1px solid var(--line); background:var(--chip); cursor:pointer; font-size:13px;">
         + הוסף שורה
       </button>
+      <span class="add-mat-btns" data-date="{{ row.date }}"></span>
       <div class="cost-line" data-date="{{ row.date }}" hidden></div>
       <label class="visit-note">
         <span class="muted">הערה לביקור</span>
@@ -171,6 +174,8 @@
   .price-box input[name="visit_price"] { width: 72px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; text-align: center; }
   .price-box input[name="visit_price"]::placeholder { color: var(--muted); font-weight: 400; }
   .copy-prev { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 700; margin-inline-end: 6px; }
+  .row-tag { align-self: center; padding: 4px 10px; border-radius: 999px; background: var(--gold-grad); color: var(--on-accent); font-weight: 800; font-size: 13px; min-width: 48px; text-align: center; }
+  .add-mat-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); cursor: pointer; font-size: 13px; margin-inline-end: 6px; }
   .copy-msg { font-size: 12px; margin-inline-end: 6px; }
   .visit-note { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
   .visit-note span { font-size: 12px; }
@@ -194,6 +199,8 @@ const BLEACH_WORDS = ["הבהרה", "אבקה", "בלונד", "בליץ", "בל�
 function rowMaterial(type, row) {
   const bases = materialBases(type);
   if (bases.length <= 1) return bases[0] || "";
+  const chosen = ((row.querySelector('input[name="material"]') || {}).value || "").trim();
+  if (bases.includes(chosen)) return chosen;
   const td = (row.querySelector('input[name="type_detail"]') || {}).value || "";
   const num = ((row.querySelector('input[name="number"]') || {}).value || "").trim();
   if (bases.includes("פסים") && BLEACH_WORDS.some(w => td.includes(w))) return "פסים";
@@ -209,9 +216,20 @@ function fieldSetFor(type) {
   return out;
 }
 
+// בטיפול משולב ("צבע ופסים") כל שורה שייכת לחומר אחד ומקבלת את השדות שלו
+const isCombined = (type) => materialBases(type).length > 1;
 function applyFieldSet(detailRowEl, type) {
   const labelByKey = {};
-  fieldSetFor(type).forEach(f => { labelByKey[f.key] = f.label; });
+  const matInp = detailRowEl.querySelector('input[name="material"]');
+  const tag = detailRowEl.querySelector(".row-tag");
+  let fields = fieldSetFor(type);
+  if (isCombined(type)) {
+    const mat = rowMaterial(type, detailRowEl);
+    if (matInp) matInp.value = mat;
+    if (tag) { tag.textContent = mat; tag.hidden = false; }
+    fields = FIELD_SETS[mat] || fields;
+  } else if (tag) { tag.hidden = true; }
+  fields.forEach(f => { labelByKey[f.key] = f.label; });
   detailRowEl.querySelectorAll(".field").forEach(span => {
     const key = span.dataset.field;
     if (labelByKey[key]) {
@@ -223,14 +241,49 @@ function applyFieldSet(detailRowEl, type) {
   });
 }
 
+const rowEmpty = (row) => [...row.querySelectorAll('input[type="text"]')].every(i => !i.value.trim());
+function newRow(date, mat) {
+  const container = document.querySelector('.detail-rows[data-date="' + CSS.escape(date) + '"]');
+  const rows = container.querySelectorAll(".detail-row");
+  const clone = rows[rows.length - 1].cloneNode(true);
+  clone.querySelectorAll('input[type="text"]').forEach(inp => { inp.value = ""; });
+  clone.querySelector('input[name="material"]').value = mat || "";
+  container.appendChild(clone);
+  return clone;
+}
+// טיפול משולב: לכל חומר בשם יש לפחות שורה אחת (שורת צבע + שורת פסים)
+function ensureMaterialRows(date, type) {
+  const bases = materialBases(type);
+  if (bases.length < 2) return;
+  const rows = [...document.querySelectorAll('.detail-rows[data-date="' + CSS.escape(date) + '"] .detail-row')];
+  rows.forEach(r => { r.querySelector('input[name="material"]').value = rowMaterial(type, r); });
+  bases.forEach(b => {
+    const mats = () => rows.map(r => r.querySelector('input[name="material"]').value);
+    if (mats().includes(b)) return;
+    const spare = rows.find(r => rowEmpty(r) && mats().filter(m => m === r.querySelector('input[name="material"]').value).length > 1);
+    if (spare) spare.querySelector('input[name="material"]').value = b;
+    else rows.push(newRow(date, b));
+  });
+}
 function refreshVisit(date) {
   const select = document.querySelector('.treatment-type-select[data-date="' + CSS.escape(date) + '"]');
   const type = select ? select.value : "";
+  ensureMaterialRows(date, type);
+  const matBtns = document.querySelector('.add-mat-btns[data-date="' + CSS.escape(date) + '"]');
+  if (matBtns) {
+    matBtns.innerHTML = "";
+    if (isCombined(type)) materialBases(type).forEach(b => {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.textContent = "+ שורת " + b;
+      btn.addEventListener("click", () => { applyFieldSet(newRow(date, b), type); updateCosts(); });
+      matBtns.appendChild(btn);
+    });
+  }
   document.querySelectorAll('.detail-rows[data-date="' + CSS.escape(date) + '"] .detail-row').forEach(row => {
     applyFieldSet(row, type);
   });
   const addBtn = document.querySelector('.add-detail-row[data-date="' + CSS.escape(date) + '"]');
-  if (addBtn) addBtn.style.display = materialBases(type).some(b => MULTI_ROW_TYPES.includes(b)) ? "" : "none";
+  if (addBtn) addBtn.style.display = !isCombined(type) && materialBases(type).some(b => MULTI_ROW_TYPES.includes(b)) ? "" : "none";
 }
 
 document.querySelectorAll(".treatment-type-select").forEach(select => {
@@ -374,7 +427,7 @@ document.querySelectorAll(".copy-prev").forEach(btn => {
     const want = src.details.filter(d => DETAIL_KEYS.some(k => (d[k] || "").trim()));
     while (rows().length < want.length) container.appendChild(rows()[rows().length - 1].cloneNode(true));
     while (rows().length > want.length && rows().length > 1) rows()[rows().length - 1].remove();
-    rows().forEach((row, i) => DETAIL_KEYS.forEach(k => {
+    rows().forEach((row, i) => DETAIL_KEYS.concat(["material"]).forEach(k => {
       const inp = row.querySelector('input[name="' + k + '"]');
       if (inp) inp.value = (want[i] && want[i][k]) || "";
     }));

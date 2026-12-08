@@ -44,7 +44,7 @@ PRICES_SHEET_WRITE_START = "Prices!A2"
 # Amount, OxidantType, OxidantAmount, VisitNote, Price.
 # VisitNote - הערה אחת לכל ביקור (לקוח+תאריך), נשמרת רק בשורה הראשונה (RowIndex 0).
 # Price - מחיר ששולם בפועל בביקור, כשהוא שונה מהמחירון (ריק = לפי המחירון).
-CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:L5000"
+CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:M5000"
 CLIENT_NOTES_SHEET_WRITE_START = "ClientNotes!A2"
 
 # אפליקציית המספרה (צ'ק-אין בברקוד + כרטיסייה):
@@ -146,6 +146,8 @@ TREATMENT_FIELD_SETS = {
         {"key": "oxidant_amount", "label": "כמות חמצן"},
     ],
     "פסים": [
+        {"key": "company", "label": "חברה"},
+        {"key": "type_detail", "label": "סוג החומר"},
         {"key": "amount", "label": "כמות החומר"},
         {"key": "oxidant_type", "label": "סוג חמצן"},
         {"key": "oxidant_amount", "label": "כמות חמצן"},
@@ -184,6 +186,8 @@ def row_material(treatment_type, detail):
     if len(bases) <= 1:
         return bases[0] if bases else ""
     detail = detail or {}
+    if detail.get("material") in bases:  # נבחר בכרטסת (שורת צבע / שורת פסים)
+        return detail["material"]
     td = str(detail.get("type_detail", ""))
     if "פסים" in bases and any(w in td for w in BLEACH_WORDS):
         return "פסים"
@@ -488,6 +492,8 @@ def load_client_notes():
             "oxidant_type": row[8] if len(row) > 8 else "",
             "oxidant_amount": row[9] if len(row) > 9 else "",
         }
+        if len(row) > 12 and row[12].strip():
+            detail["material"] = row[12].strip()
         entry = notes.setdefault((client, date), {"treatment_type": "", "details": [], "note": ""})
         if treatment_type:
             entry["treatment_type"] = treatment_type
@@ -525,6 +531,7 @@ def save_client_notes(notes):
                 d.get("amount", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", ""),
                 entry.get("note", "") if idx == 0 else "",
                 (entry["price"] if entry.get("price") is not None else "") if idx == 0 else "",
+                d.get("material", ""),
             ])
     if rows:
         service.spreadsheets().values().update(
@@ -868,10 +875,13 @@ def client_card(name):
         amounts = request.form.getlist("amount")
         detail_oxidant_types = request.form.getlist("oxidant_type")
         detail_oxidant_amounts = request.form.getlist("oxidant_amount")
+        row_materials = request.form.getlist("material")
+        row_materials += [""] * (len(detail_dates) - len(row_materials))
 
         details_by_date = defaultdict(list)
-        for detail_date, company, type_detail, number, amount, oxidant_type, oxidant_amount in zip(
-            detail_dates, companies, type_details, numbers, amounts, detail_oxidant_types, detail_oxidant_amounts
+        for detail_date, company, type_detail, number, amount, oxidant_type, oxidant_amount, row_mat in zip(
+            detail_dates, companies, type_details, numbers, amounts, detail_oxidant_types, detail_oxidant_amounts,
+            row_materials,
         ):
             detail_date = detail_date.strip()
             detail = {
@@ -883,6 +893,8 @@ def client_card(name):
                 "oxidant_amount": oxidant_amount.strip(),
             }
             if detail_date and any(detail.values()):
+                if len(material_bases(treatment_type_by_date.get(detail_date, ""))) > 1 and row_mat.strip():
+                    detail["material"] = row_mat.strip()
                 details_by_date[detail_date].append(detail)
 
         price_by_date = {}
