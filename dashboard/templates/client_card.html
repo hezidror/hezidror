@@ -189,6 +189,17 @@ function materialBases(type) {
     const p = forms.map(f => type.indexOf(f)).filter(i => i >= 0); return p.length ? Math.min(...p) : -1; };
   return Object.keys(FIELD_SETS).filter(k => pos(k) >= 0).sort((a, b) => pos(a) - pos(b));
 }
+const BLEACH_WORDS = ["הבהרה", "אבקה", "בלונד", "בליץ", "בליצ", "פסים"];
+// בטיפול משולב ("פסים וצבע"): חומר הבהרה -> פסים, שורה עם מספר צבע -> צבע
+function rowMaterial(type, row) {
+  const bases = materialBases(type);
+  if (bases.length <= 1) return bases[0] || "";
+  const td = (row.querySelector('input[name="type_detail"]') || {}).value || "";
+  const num = ((row.querySelector('input[name="number"]') || {}).value || "").trim();
+  if (bases.includes("פסים") && BLEACH_WORDS.some(w => td.includes(w))) return "פסים";
+  if (bases.includes("צבע") && num) return "צבע";
+  return bases[0];
+}
 function fieldSetFor(type) {
   const bases = materialBases(type);
   if (!bases.length) return FIELD_SET_DEFAULT;
@@ -242,7 +253,12 @@ function findPrice(name, company, code, type) {
   const typed = same.filter(x => typeMatches(x.type, type)); if (typed.length) same = typed;
   if (same.length) return same.sort((a, b) => (b.company ? 1 : 0) - (a.company ? 1 : 0))[0].per_unit;
   const anyInv = INV_PRICES.find(p => p.material === name && (!p.company || loose(p.company, company)));
-  return anyInv ? anyInv.per_unit : null;
+  if (anyInv) return anyInv.per_unit;
+  if (name === "חמצן") {  // חמצן דומה בין חברות: עדיף מחיר כלשהו מאשר 0
+    const o = MATERIALS.find(x => x.material === name) || INV_PRICES.find(p => p.material === name);
+    if (o) return o.per_unit;
+  }
+  return null;
 }
 const UNIT_F = { "g": 1, "gr": 1, "גרם": 1, "ג": 1, "ml": 1, "מל": 1, "מ\"ל": 1, "kg": 1000, "ק\"ג": 1000, "קג": 1000, "l": 1000, "ליטר": 1000, "ל": 1000, "lt": 1000 };
 // "40g", "40 גרם", "0.5 ליטר", "40" -> גרם/מ"ל
@@ -280,7 +296,7 @@ function visitCost(card) {
   card.querySelectorAll(".detail-row").forEach(row => {
     const company = (row.querySelector('input[name="company"]') || {}).value || "";
     const mtype = (row.querySelector('input[name="type_detail"]') || {}).value || "";
-    [["amount", FIELD_MATERIAL.amount || materialBases(type)[0]], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount]].forEach(([field, mat]) => {
+    [["amount", FIELD_MATERIAL.amount || rowMaterial(type, row)], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount]].forEach(([field, mat]) => {
       const inp = row.querySelector('input[name="' + field + '"]');
       if (!inp || !mat || inp.closest(".field").style.display === "none") return;
       const q = parseQty(inp.value);

@@ -174,6 +174,24 @@ def material_bases(treatment_type):
     return [k for _, k in sorted(found)]
 
 
+BLEACH_WORDS = ("הבהרה", "אבקה", "בלונד", "בליץ", "בליצ", "פסים")
+
+
+def row_material(treatment_type, detail):
+    """החומר של שורה בכרטסת. בטיפול משולב ("פסים וצבע") כל שורה לפי מה שמולא:
+    חומר הבהרה/אבקה -> פסים, שורה עם מספר צבע -> צבע, אחרת החומר הראשון בשם."""
+    bases = material_bases(treatment_type)
+    if len(bases) <= 1:
+        return bases[0] if bases else ""
+    detail = detail or {}
+    td = str(detail.get("type_detail", ""))
+    if "פסים" in bases and any(w in td for w in BLEACH_WORDS):
+        return "פסים"
+    if "צבע" in bases and str(detail.get("number", "")).strip():
+        return "צבע"
+    return bases[0]
+
+
 def legacy_note_key(treatment_type):
     if treatment_type in LEGACY_NOTE_KEY:
         return LEGACY_NOTE_KEY[treatment_type]
@@ -2106,8 +2124,8 @@ def materials_cost_by_month(year):
             continue
         cost, used = 0.0, False
         for d in entry.get("details") or []:
-            bases = material_bases(entry.get("treatment_type", ""))
-            for field, mat in (("amount", bases[0] if bases else ""), ("oxidant_amount", "חמצן")):
+            base = row_material(entry.get("treatment_type", ""), d)
+            for field, mat in (("amount", base), ("oxidant_amount", "חמצן")):
                 q = parse_qty(d.get(field, ""))
                 code = d.get("number") if field == "amount" else d.get("oxidant_type")
                 mt = f'{d.get("type_detail", "")} {entry.get("treatment_type", "")}' if field == "amount" else ""
@@ -2193,6 +2211,13 @@ def price_per_unit(materials, inv_prices, material, company, number, mtype=""):
     for p in inv_prices:  # מחיר של חומר זהה באותה חברה, בלי התאמת מספר
         if p["material"] == material and (not p["company"] or _loose_match(p["company"], company)):
             return p["per_unit"]
+    if material == "חמצן":  # חמצן דומה בין חברות: עדיף מחיר כלשהו מאשר 0
+        for x in materials:
+            if x["material"] == material:
+                return x["per_unit"]
+        for p in inv_prices:
+            if p["material"] == material:
+                return p["per_unit"]
     return None
 
 
@@ -2301,9 +2326,8 @@ def inventory_status():
     specificity = lambda it: (4 if it["number"] else 0) + (2 if it["type"] else 0) + (1 if it["company"] else 0)
     ordered = sorted(items, key=specificity, reverse=True)
     for (client, date), entry in load_client_notes().items():
-        bases = material_bases(entry.get("treatment_type", ""))
-        base = bases[0] if bases else ""
         for d in entry.get("details") or []:
+            base = row_material(entry.get("treatment_type", ""), d)
             # כמות החומר: מספר צבע (או סוג, כשאין מספר); כמות חמצן: סוג החמצן
             uses = []
             ctype = f'{d.get("type_detail", "")} {entry.get("treatment_type", "")}'
