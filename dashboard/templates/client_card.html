@@ -97,19 +97,19 @@
       <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:12px;">
         <div>
           {% if row.walk_in %}
-          <strong>היום · {{ row.date_display }}</strong>
-          <span class="muted">· אין תור ביומן להיום. בחרו סוג טיפול ורשמו פרטים</span>
+          <strong>{% if row.is_today %}היום · {% endif %}{{ row.date_display }}</strong>
+          <span class="muted">· בלי תור ביומן{% if row.is_today and not row.treatment_type %}. בחרו סוג טיפול, מחיר ורשמו פרטים{% endif %}</span>
           {% else %}
           <strong>{% if row.date == today_key %}היום · {% endif %}{{ row.date_display }}</strong>
           <span class="muted">· {{ row.treatment }}</span>
-          <label class="price-box">
+          {% endif %}
+          <label class="price-box{% if row.walk_in %} walk-in-price{% endif %}" data-date="{{ row.date }}">
             <input type="hidden" name="price_date" value="{{ row.date }}">
             <input type="text" inputmode="decimal" name="visit_price" aria-label="מחיר"
                    value="{{ (row.price_override|int if row.price_override == row.price_override|int else row.price_override) if row.price_override is not none else '' }}"
                    placeholder="{{ row.list_price|int }}">₪
-            {% if row.price_override is not none and row.price_override != row.list_price %}<span class="muted">(מחירון {{ row.list_price|int }}₪)</span>{% endif %}
+            {% if not row.walk_in and row.price_override is not none and row.price_override != row.list_price %}<span class="muted">(מחירון {{ row.list_price|int }}₪)</span>{% endif %}
           </label>
-          {% endif %}
           <input type="hidden" name="date" value="{{ row.date }}">
         </div>
         <select name="treatment_type" class="treatment-type-select" data-date="{{ row.date }}"
@@ -286,6 +286,21 @@ function refreshVisit(date) {
   if (addBtn) addBtn.style.display = !isCombined(type) && materialBases(type).some(b => MULTI_ROW_TYPES.includes(b)) ? "" : "none";
 }
 
+// ביקור בלי תור: בבחירת טיפול, המחיר מתמלא מהמחירון (אפשר לשנות)
+const LIST_PRICES = {{ list_prices|tojson }};
+document.querySelectorAll(".walk-in-price").forEach(box => {
+  const s = document.querySelector('.treatment-type-select[data-date="' + CSS.escape(box.dataset.date) + '"]');
+  const inp = box.querySelector('input[name="visit_price"]');
+  const sync = (fill) => {
+    const lp = s && LIST_PRICES[s.value.trim()];
+    inp.placeholder = lp ? Math.round(lp) : "מחיר";
+    if (fill && lp && !inp.dataset.typed) inp.value = Math.round(lp);
+  };
+  inp.addEventListener("input", () => { inp.dataset.typed = inp.value ? "1" : ""; });
+  if (inp.value) inp.dataset.typed = "1";
+  if (s) s.addEventListener("change", () => { sync(true); updateCosts(); });
+  sync(false);
+});
 document.querySelectorAll(".treatment-type-select").forEach(select => {
   select.addEventListener("change", () => refreshVisit(select.dataset.date));
   refreshVisit(select.dataset.date);

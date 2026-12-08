@@ -639,10 +639,23 @@ def load_price_overrides():
     return {key: e["price"] for key, e in load_client_notes().items() if e.get("price") is not None}
 
 
+def walk_in_visits(calendar_keys):
+    """ביקורים בלי תור ביומן (לקוח שהגיע בלי תור) שנרשם להם מחיר בכרטסת:
+    [(לקוח, תאריך, סוג טיפול, מחיר)] - עד היום, בלי ביקורים שיש להם תור ביומן."""
+    today = local_now().strftime("%Y-%m-%d")
+    out = []
+    for (client, date), e in load_client_notes().items():
+        if e.get("price") is None or (client, date) in calendar_keys or date > today:
+            continue
+        out.append((client, date, e.get("treatment_type") or "ללא תור", e["price"]))
+    return out
+
+
 def compute_stats(events, prices, price_colors=None, price_overrides=None):
     normalized_prices = {normalize_treatment_name(name): price for name, price in prices.items()}
     price_overrides = price_overrides or {}
     used_overrides = set()
+    calendar_keys = set()
     color_id_to_treatment = {color_id: name for name, color_id in (price_colors or {}).items()}
     now = datetime.datetime.now(datetime.timezone.utc)
 
@@ -669,6 +682,7 @@ def compute_stats(events, prices, price_colors=None, price_overrides=None):
 
         price = normalized_prices.get(treatment)
         visit_key = (customer, dt.astimezone(LOCAL_TZ).strftime("%Y-%m-%d"))
+        calendar_keys.add(visit_key)
         if visit_key in price_overrides:
             # מחיר שעודכן בכרטסת גובר על המחירון. אם יש באותו יום כמה תורים לאותו
             # לקוח, המחיר שעודכן הוא של כל הביקור - נספר פעם אחת, בתור הראשון.
@@ -697,6 +711,18 @@ def compute_stats(events, prices, price_colors=None, price_overrides=None):
         monthly_treatment_stats[month_key][treatment]["count"] += 1
         monthly_treatment_stats[month_key][treatment]["revenue"] += price
 
+        monthly_totals[month_key] += price
+        yearly_totals[year_key] += price
+
+    # לקוחות שהגיעו בלי תור ביומן - נספרים לפי המחיר שנרשם בכרטסת
+    for customer, date, treatment, price in walk_in_visits(calendar_keys):
+        month_key, year_key = date[:7], date[:4]
+        monthly[month_key][customer]["visits"] += 1
+        monthly[month_key][customer]["revenue"] += price
+        treatment_stats[treatment]["count"] += 1
+        treatment_stats[treatment]["revenue"] += price
+        monthly_treatment_stats[month_key][treatment]["count"] += 1
+        monthly_treatment_stats[month_key][treatment]["revenue"] += price
         monthly_totals[month_key] += price
         yearly_totals[year_key] += price
 
@@ -973,18 +999,32 @@ def client_card(name):
         })
     # תמיד יש שורה לביקור של היום (גם ללקוח שלא ביומן / בלי תור), כדי שאפשר
     # יהיה לרשום צבע וטיפול כשהוא מגיע.
+    # וגם ביקורים קודמים בלי תור ביומן שנרשמו בכרטסת
     today_key = today.strftime("%Y-%m-%d")
-    if not any(h["date"] == today_key for h in history):
-        note = notes.get((name, today_key), {})
+    seen_dates = {h["date"] for h in history}
+    walk_dates = {d for (c, d) in notes if c == name and d <= today_key and d not in seen_dates}
+    if today_key not in seen_dates:
+        walk_dates.add(today_key)
+    for date_key in sorted(walk_dates):
+        note = notes.get((name, date_key), {})
+        if date_key != today_key and not (note.get("treatment_type") or note.get("price") is not None
+                                          or note.get("note") or note.get("details")):
+            continue
+        if date_key < today_key:
+            completed_visits += 1
+        tt = note.get("treatment_type", "")
         history.append({
-            "date": today_key,
-            "date_display": today.strftime("%d/%m/%Y"),
+            "date": date_key,
+            "date_display": datetime.date.fromisoformat(date_key).strftime("%d/%m/%Y"),
             "treatment": "",
-            "price": 0,
-            "treatment_type": note.get("treatment_type", ""),
+            "price": note.get("price") or 0,
+            "list_price": normalized_prices.get(normalize_treatment_name(tt), 0),
+            "price_override": note.get("price"),
+            "treatment_type": tt,
             "details": note.get("details") or [{}],
             "note": visit_note_for(note) if note else "",
             "walk_in": True,
+            "is_today": date_key == today_key,
         })
     history.sort(key=lambda h: h["date"], reverse=True)
 
@@ -1013,6 +1053,7 @@ def client_card(name):
         next_appt=next_appt,
         history=history,
         treatment_types=sorted(prices.keys()),
+        list_prices=normalized_prices,
         field_sets=TREATMENT_FIELD_SETS,
         materials=load_materials(),
         inv_prices=inventory_prices(),
@@ -1622,20 +1663,27 @@ def calendar_by_day():
     used = set()
     now = datetime.datetime.now(datetime.timezone.utc)
     days = defaultdict(lambda: {"amount": 0.0, "count": 0})
+    calendar_keys = set()
     for ev in events:
         if ev.get("eventType") == "birthday":
             continue
         parsed = parse_event(ev, color_id_to_treatment)
-        if not parsed or parsed[2] > now:
+        if not parsed:
             continue
         customer, treatment, dt = parsed
         day = dt.astimezone(LOCAL_TZ).strftime("%Y-%m-%d")
         key = (customer, day)
+        calendar_keys.add(key)
+        if dt > now:
+            continue
         if key in overrides:
             price = 0 if key in used else overrides[key]
             used.add(key)
         else:
             price = prices.get(treatment) or 0
+        days[day]["amount"] += price
+        days[day]["count"] += 1
+    for customer, day, treatment, price in walk_in_visits(calendar_keys):
         days[day]["amount"] += price
         days[day]["count"] += 1
     return days
