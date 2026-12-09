@@ -49,8 +49,6 @@
   form.add label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); min-width: 0; }
   form.add input, form.add select { padding: 9px 10px; border-radius: 8px; font-size: 15px; width: 100%; }
 .help { margin-top: 10px; } .help summary { cursor: pointer; color: var(--accent); font-weight: 700; font-size: 14px; }
-.brand-banner { display: block; width: 100%; max-width: 520px; border-radius: 12px; margin: 0 0 12px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
-.tab-img { height: 18px; width: 30px; object-fit: cover; border-radius: 4px; vertical-align: middle; margin-inline-end: 6px; }
 </style>
 {% endblock %}
 {% block body %}
@@ -81,11 +79,10 @@
     {% if tabs %}
     <nav class="ctabs" aria-label="חברות">
       {% for t in tabs %}
-      <a href="{{ url_for('inventory_page', company=t.name, kind=kind) }}" class="{{ 'on' if company == t.name else '' }}{{ ' bad' if t.low else '' }}">{% if brand_image(t.name) %}<img class="tab-img" src="{{ brand_image(t.name) }}" alt="">{% endif %}{{ t.name }} <small>{{ t.count }}</small></a>
+      <a href="{{ url_for('inventory_page', company=t.name, kind=kind) }}" class="{{ 'on' if company == t.name else '' }}{{ ' bad' if t.low else '' }}">{{ t.name }} <small>{{ t.count }}</small></a>
       {% endfor %}
     </nav>
     {% endif %}
-    {% if company and brand_image(company) %}<img class="brand-banner" style="margin:12px 0 0" src="{{ brand_image(company) }}" alt="אריזת צבע {{ company }}">{% endif %}
   </section>
 
   <section class="sec">
