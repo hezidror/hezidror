@@ -73,6 +73,9 @@ MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 # מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
 INVENTORY_TAB = "Inventory"
 INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:L1000"
+# שינויי מחיר: מחיר ישן נשאר לביקורים שלפני רגע השינוי
+PRICE_HISTORY_TAB = "PriceHistory"
+PRICE_HISTORY_DATA_RANGE = "PriceHistory!A2:D2000"
 NOSHOWS_SHEET_DATA_RANGE = "NoShows!A2:D5000"
 BROADCASTS_TAB = "Broadcasts"
 BROADCASTS_SHEET_DATA_RANGE = "Broadcasts!A2:D5000"
@@ -88,6 +91,7 @@ TAB_HEADERS = {
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
     INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
                     "UsedAtCount", "PackPrice", "Type"],
+    PRICE_HISTORY_TAB: ["Treatment", "OldPrice", "NewPrice", "ChangedAt"],
 }
 
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Jerusalem")
@@ -256,6 +260,7 @@ _other_income_rows_cache = {"rows": None, "fetched_at": None}
 _tax_settings_rows_cache = {"rows": None, "fetched_at": None}
 _materials_rows_cache = {"rows": None, "fetched_at": None}
 _inventory_rows_cache = {"rows": None, "fetched_at": None}
+_price_history_rows_cache = {"rows": None, "fetched_at": None}
 _ensured_tabs = set()
 CACHE_TTL_SECONDS = 300
 
@@ -651,8 +656,58 @@ def walk_in_visits(calendar_keys):
     return out
 
 
+def _parse_changed_at(text):
+    try:
+        at = datetime.datetime.fromisoformat(str(text).strip())
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=LOCAL_TZ)
+
+
+def load_price_history():
+    """טיפול -> [(רגע השינוי, מחיר ישן, מחיר חדש, מספר שורה)] לפי הסדר."""
+    out = defaultdict(list)
+    rows = _read_tab_rows(_price_history_rows_cache, PRICE_HISTORY_TAB, PRICE_HISTORY_DATA_RANGE)
+    for i, r in enumerate(rows):
+        if len(r) < 4:
+            continue
+        name = normalize_treatment_name(r[0])
+        at = _parse_changed_at(r[3])
+        try:
+            old = float(r[1])
+        except ValueError:
+            continue
+        try:
+            new = float(r[2])
+        except ValueError:
+            new = None
+        if name and at:
+            out[name].append((at, old, new, i + 2))
+    for v in out.values():
+        v.sort(key=lambda t: t[0])
+    return out
+
+
+def price_at(prices, history, treatment, dt):
+    """המחיר של טיפול ברגע הביקור: אם המחיר שונה אחרי הביקור - המחיר הישן."""
+    for at, old, _new, _row in history.get(treatment, ()):
+        if dt < at:
+            return old
+    return prices.get(treatment)
+
+
+def record_price_changes(old_prices, new_prices):
+    """שומר בלשונית PriceHistory כל טיפול שהמחיר שלו השתנה, עם רגע השינוי."""
+    now = local_now().replace(microsecond=0).isoformat()
+    for name, new in new_prices.items():
+        old = old_prices.get(name)
+        if old is not None and float(old) != float(new):
+            _append_row(_price_history_rows_cache, PRICE_HISTORY_TAB, [name, old, new, now])
+
+
 def compute_stats(events, prices, price_colors=None, price_overrides=None):
     normalized_prices = {normalize_treatment_name(name): price for name, price in prices.items()}
+    history = load_price_history()
     price_overrides = price_overrides or {}
     used_overrides = set()
     calendar_keys = set()
@@ -680,7 +735,7 @@ def compute_stats(events, prices, price_colors=None, price_overrides=None):
             continue
         customer, treatment, dt = parsed
 
-        price = normalized_prices.get(treatment)
+        price = price_at(normalized_prices, history, treatment, dt)
         visit_key = (customer, dt.astimezone(LOCAL_TZ).strftime("%Y-%m-%d"))
         calendar_keys.add(visit_key)
         if visit_key in price_overrides:
@@ -794,6 +849,32 @@ def api_data():
 @app.route("/prices", methods=["GET", "POST"])
 @login_required
 def prices_page():
+    if request.method == "POST" and request.form.get("action") == "history_add":
+        f = request.form
+        name = normalize_treatment_name(f.get("h_name", ""))
+        at = _parse_changed_at(f.get("h_from", ""))
+        try:
+            old = float(f.get("h_old", "").replace(",", "."))
+        except ValueError:
+            old = None
+        current = {normalize_treatment_name(n): p for n, p in load_prices().items()}.get(name)
+        if not name or not at or old is None:
+            flash("צריך לבחור טיפול, מחיר קודם ותאריך")
+        else:
+            _append_row(_price_history_rows_cache, PRICE_HISTORY_TAB,
+                        [name, old, current if current is not None else "", at.isoformat()])
+            _cache["data"] = None
+            flash(f"נשמר: {name} - {old:g}₪ לביקורים שלפני {at.strftime('%d/%m/%Y')}")
+        return redirect(url_for("prices_page"))
+    if request.method == "POST" and request.form.get("action") == "history_delete":
+        row_no = request.form.get("row", "")
+        rows = _read_tab_rows(_price_history_rows_cache, PRICE_HISTORY_TAB, PRICE_HISTORY_DATA_RANGE, force=True)
+        keep = [r for i, r in enumerate(rows) if str(i + 2) != row_no]
+        if len(keep) != len(rows):
+            _rewrite_tab(_price_history_rows_cache, PRICE_HISTORY_TAB, PRICE_HISTORY_DATA_RANGE, keep)
+            _cache["data"] = None
+            flash("שינוי המחיר נמחק - הביקורים שלפניו יחושבו לפי המחיר הנוכחי")
+        return redirect(url_for("prices_page"))
     if request.method == "POST":
         orig_names = request.form.getlist("orig_name")
         names = request.form.getlist("name")
@@ -819,12 +900,18 @@ def prices_page():
             except ValueError:
                 pass
 
+        record_price_changes({normalize_treatment_name(n): p for n, p in load_prices().items()}, new_prices)
         save_prices(new_prices)
         _cache["data"] = None
         flash("המחירון עודכן בהצלחה")
         return redirect(url_for("prices_page"))
 
-    return render_template("prices.html", prices=load_prices())
+    changes = sorted(
+        ({"name": n, "at": at, "old": old, "new": new, "row": row}
+         for n, lst in load_price_history().items() for at, old, new, row in lst),
+        key=lambda c: c["at"], reverse=True)
+    return render_template("prices.html", prices=load_prices(), changes=changes,
+                           today=local_now().strftime("%Y-%m-%d"))
 
 
 @app.route("/clients")
@@ -963,6 +1050,7 @@ def client_card(name):
     price_colors = load_price_colors()
     color_id_to_treatment = {color_id: n for n, color_id in price_colors.items()}
     normalized_prices = {normalize_treatment_name(n): p for n, p in prices.items()}
+    price_history = load_price_history()
     notes = load_client_notes()
     now = datetime.datetime.now(datetime.timezone.utc)
     today = local_now().date()
@@ -988,8 +1076,8 @@ def client_card(name):
             "date": date_key,
             "date_display": dt.strftime("%d/%m/%Y"),
             "treatment": treatment,
-            "price": note.get("price") if note and note.get("price") is not None else normalized_prices.get(treatment, 0),
-            "list_price": normalized_prices.get(treatment, 0),
+            "price": note.get("price") if note and note.get("price") is not None else (price_at(normalized_prices, price_history, treatment, dt) or 0),
+            "list_price": price_at(normalized_prices, price_history, treatment, dt) or 0,
             "price_override": note.get("price") if note else None,
             # ברירת המחדל לסוג הטיפול היא מה שרשום ביומן לאותו ביקור - עם
             # אפשרות לשנות; ברגע שנשמר שינוי ידני, הוא גובר.
@@ -1660,6 +1748,7 @@ def calendar_by_day():
     prices = {normalize_treatment_name(n): p for n, p in load_prices().items()}
     color_id_to_treatment = {cid: n for n, cid in load_price_colors().items()}
     overrides = load_price_overrides()
+    history = load_price_history()
     used = set()
     now = datetime.datetime.now(datetime.timezone.utc)
     days = defaultdict(lambda: {"amount": 0.0, "count": 0})
@@ -1680,7 +1769,7 @@ def calendar_by_day():
             price = 0 if key in used else overrides[key]
             used.add(key)
         else:
-            price = prices.get(treatment) or 0
+            price = price_at(prices, history, treatment, dt) or 0
         days[day]["amount"] += price
         days[day]["count"] += 1
     for customer, day, treatment, price in walk_in_visits(calendar_keys):

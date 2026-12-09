@@ -65,6 +65,61 @@
       </button>
     </form>
   </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">שינויי מחיר</h3>
+    <p class="muted" style="margin-top:-6px;">
+      כששומרים מחיר חדש למעלה, המחיר החדש נספר בהכנסות רק מרגע השינוי.
+      ביקורים שהיו לפני כן נשארים עם המחיר הקודם.
+    </p>
+    {% if changes %}
+    <table>
+      <thead><tr><th>טיפול</th><th>מחיר קודם</th><th>מחיר חדש</th><th>מתי</th><th></th></tr></thead>
+      <tbody>
+        {% for c in changes %}
+        <tr>
+          <td>{{ c.name }}</td>
+          <td>{{ c.old|int if c.old == c.old|int else c.old }}₪</td>
+          <td>{% if c.new is not none %}{{ c.new|int if c.new == c.new|int else c.new }}₪{% endif %}</td>
+          <td dir="ltr" style="text-align:right;">{{ c.at.strftime("%d/%m/%Y %H:%M") if c.at.hour or c.at.minute else c.at.strftime("%d/%m/%Y") }}</td>
+          <td>
+            <form method="post" onsubmit="return confirm('למחוק את שינוי המחיר? הביקורים שלפניו יחושבו לפי המחיר הנוכחי');">
+              <input type="hidden" name="action" value="history_delete">
+              <input type="hidden" name="row" value="{{ c.row }}">
+              <button type="submit" class="hist-del" aria-label="מחיקה">✕</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">עוד לא נרשמו שינויי מחיר.</p>
+    {% endif %}
+
+    <details style="margin-top:14px;">
+      <summary style="cursor:pointer; color:var(--accent); font-weight:700;">שינוי מחיר שכבר עשיתי בעבר</summary>
+      <p class="muted">לדוגמה: תספורת עלתה מ-100₪ ל-120₪. רושמים את המחיר הקודם (100) ואת התאריך שממנו המחיר החדש בתוקף. ביקורים לפני התאריך הזה ייספרו לפי 100₪.</p>
+      <form method="post" class="hist-form">
+        <input type="hidden" name="action" value="history_add">
+        <label>טיפול
+          <select name="h_name" required>
+            <option value="">- בחירה -</option>
+            {% for name, price in prices.items() %}<option value="{{ name }}">{{ name }} (עכשיו {{ price|int }}₪)</option>{% endfor %}
+          </select>
+        </label>
+        <label>מחיר קודם (₪)<input type="number" step="0.5" name="h_old" required></label>
+        <label>המחיר החדש בתוקף מתאריך<input type="date" name="h_from" max="{{ today }}" required></label>
+        <button type="submit" class="btn-gold">שמירה</button>
+      </form>
+    </details>
+  </div>
+  <style>
+    .hist-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+    .hist-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    .hist-form input, .hist-form select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; }
+    .hist-del { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  </style>
 </main>
 <footer>מחירון זה משפיע רק על חישובי הדשבורד - אינו נוגע ביומן Google Calendar.</footer>
 
