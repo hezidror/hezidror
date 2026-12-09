@@ -92,6 +92,9 @@
   </div>
   {% else %}
   <form method="post">
+    <div class="save-top">
+      <button type="submit" class="save-btn">שמירה</button>
+    </div>
     {% for row in history %}
     <div class="card visit-card" data-date="{{ row.date }}">
       <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:12px;">
@@ -165,7 +168,7 @@
     </div>
     {% endfor %}
 
-    <button type="submit" style="padding:10px 24px; border-radius:10px; border:none; background:var(--gold-grad); color:var(--on-accent); font-weight:800; cursor:pointer; font-size:15px;">
+    <button type="submit" class="save-btn" style="padding:10px 24px; border-radius:10px; border:none; background:var(--gold-grad); color:var(--on-accent); font-weight:800; cursor:pointer; font-size:15px;">
       שמירה
     </button>
   </form>
@@ -200,6 +203,8 @@
   .next-mix .mix-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .next-mix .mix-items span { padding: 4px 10px; border-radius: 999px; background: var(--chip); border: 1px solid var(--line); }
   .next-mix .mix-items b { color: var(--accent); }
+  .save-top { margin: 0 0 12px; }
+  .save-btn { padding: 10px 24px; border-radius: 10px; border: none; background: var(--gold-grad); color: var(--on-accent); font-weight: 800; cursor: pointer; font-size: 15px; }
   .copy-msg { font-size: 12px; margin-inline-end: 6px; }
   .visit-note { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
   .visit-note span { font-size: 12px; }
