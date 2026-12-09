@@ -126,7 +126,9 @@
         <div class="detail-row" style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin-bottom:10px;">
           <input type="hidden" name="detail_date" value="{{ row.date }}">
           <input type="hidden" name="material" value="{{ detail.get('material', '') }}">
+          <input type="hidden" name="zone" value="{{ detail.get('zone', '') }}">
           <span class="row-tag" hidden></span>
+          <button type="button" class="zone-tag" hidden title="לחיצה מחליפה בין שורש לקצוות"></button>
           {% for key in ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount"] %}
           <span class="field" data-field="{{ key }}" style="display:flex; flex-direction:column; gap:3px;">
             <label class="muted" style="font-size:12px;"></label>
@@ -146,14 +148,14 @@
         + הוסף שורה
       </button>
       <span class="add-mat-btns" data-date="{{ row.date }}"></span>
+      <span class="zone-btns" data-date="{{ row.date }}"></span>
       <div class="cost-line" data-date="{{ row.date }}" hidden></div>
       <div class="leftover-box" data-date="{{ row.date }}" hidden>
-        <label>
-          <span class="muted">שארית בקערה אחרי המריחה (גרם)</span>
-          <input type="hidden" name="leftover_date" value="{{ row.date }}">
-          <input type="text" inputmode="decimal" name="visit_leftover" value="{{ row.leftover }}" placeholder="0">
-        </label>
-        <div class="next-mix"></div>
+        <input type="hidden" name="leftover_date" value="{{ row.date }}">
+        <input type="hidden" name="visit_leftover" value="{{ row.leftover }}">
+        <input type="hidden" name="times_date" value="{{ row.date }}">
+        <input type="hidden" name="visit_times" value="{{ row.times }}">
+        <div class="zone-groups"></div>
       </div>
       <label class="visit-note">
         <span class="muted">הערה לביקור</span>
@@ -185,6 +187,13 @@
   .row-tag { align-self: center; padding: 4px 10px; border-radius: 999px; background: var(--gold-grad); color: var(--on-accent); font-weight: 800; font-size: 13px; min-width: 48px; text-align: center; }
   .add-mat-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); cursor: pointer; font-size: 13px; margin-inline-end: 6px; }
   .leftover-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .zone-group + .zone-group { border-top: 1px solid var(--line); padding-top: 10px; }
+  .zone-group h4 { margin: 0 0 6px; font-size: 14px; color: var(--accent); }
+  .zone-inputs { display: flex; gap: 14px; flex-wrap: wrap; }
+  .zone-inputs input { width: 70px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; font-weight: 700; }
+  .zone-tag { align-self: center; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-weight: 800; font-size: 13px; cursor: pointer; }
+  .zone-tag.ends { background: var(--accent); color: var(--on-accent); }
+  .zone-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 700; margin-inline-end: 6px; margin-top: 6px; }
   .leftover-box label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
   .leftover-box input[name="visit_leftover"] { width: 80px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; font-weight: 700; }
   .next-mix { font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -221,7 +230,7 @@ function detailMaterial(type, d) {
   if (bases.includes("צבע") && num) return "צבע";
   return bases[0];
 }
-const rowValues = (row) => { const o = {}; row.querySelectorAll('input[type="text"], input[name="material"]').forEach(i => { o[i.name] = i.value; }); return o; };
+const rowValues = (row) => { const o = {}; row.querySelectorAll('input[type="text"], input[name="material"], input[name="zone"]').forEach(i => { o[i.name] = i.value; }); return o; };
 function rowMaterial(type, row) { return detailMaterial(type, rowValues(row)); }
 function fieldSetFor(type) {
   const bases = materialBases(type);
@@ -441,31 +450,98 @@ function usedFactor(items, leftover) {
   if (!total || !L || L >= total) return null;
   return { f: (total - L) / total, total, used: total - L };
 }
-function updateLeftover(card) {
-  const date = card.dataset.date, s = sel(date), type = s ? s.value : "";
-  const box = card.querySelector(".leftover-box");
-  if (!box) return;
-  const details = [...card.querySelectorAll(".detail-row")].map(rowValues);
-  const items = mixItems(type, details);
-  box.hidden = !items.length;
-  if (!items.length) return;
-  const inp = box.querySelector('input[name="visit_leftover"]'), out = box.querySelector(".next-mix");
+// ---- צבע לשורש וצבע לקצוות: כל שורת צבע שייכת לקערה, ולכל קערה שארית וזמן ----
+const ZONES = ["שורש", "קצוות"];
+// "שורש:5|קצוות:3" -> {שורש: "5", קצוות: "3"}; "15" -> {"": "15"}
+function parseZoned(text) {
+  const out = {}; String(text || "").split("|").forEach(p => {
+    if (!p.trim()) return; const i = p.indexOf(":");
+    if (i < 0) out[""] = p.trim(); else out[p.slice(0, i).trim()] = p.slice(i + 1).trim();
+  });
+  return out;
+}
+const joinZoned = (obj) => Object.entries(obj).filter(([, v]) => String(v).trim()).map(([k, v]) => k ? k + ":" + v : v).join("|");
+const isSplit = (type, details) => details.some(d => detailMaterial(type, d) === "צבע" && ZONES.includes(d.zone));
+const zoneOf = (d, split) => split ? (d.zone === "קצוות" ? "קצוות" : "שורש") : "";
+function mixHtml(items, leftover) {
   const total = items.reduce((a, x) => a + x.q, 0);
-  const r = usedFactor(items, inp.value);
-  if (!r) {
-    out.innerHTML = "<span class='muted'>הוכנו " + g(total) + ". אם נשארה שארית, רשמו כמה גרם, ויחושב כמה להכין בפעם הבאה באותו יחס.</span>"
-      + (parseQty(inp.value) >= total ? " <span class='muted'>(השארית גדולה מהכמות שהוכנה)</span>" : "");
-    return;
-  }
+  const r = usedFactor(items, leftover);
+  if (!r) return "<span class='muted'>הוכנו " + g(total) + ". אם נשארה שארית, רשמו כמה גרם, ויחושב כמה להכין בפעם הבאה באותו יחס.</span>"
+    + (parseQty(leftover) >= total ? " <span class='muted'>(השארית גדולה מהכמות שהוכנה)</span>" : "");
   // מאחדים רכיבים זהים (למשל חמצן באותו אחוז בשתי שורות)
   const merged = [];
   items.forEach(x => { const m = merged.find(y => y.label === x.label); if (m) m.q += x.q; else merged.push({ label: x.label, q: x.q }); });
   merged.sort((x, y) => (x.label.startsWith("חמצן") ? 1 : 0) - (y.label.startsWith("חמצן") ? 1 : 0));
-  out.innerHTML = "הוכנו " + g(total) + ", נמרחו <b>" + g(r.used) + "</b> (" + Math.round(r.f * 100) + "%)."
+  return "הוכנו " + g(total) + ", נמרחו <b>" + g(r.used) + "</b> (" + Math.round(r.f * 100) + "%)."
     + "<div><b>לפעם הבאה להכין:</b></div><div class='mix-items'>"
     + merged.map(x => "<span>" + x.label + " <b>" + g(round05(x.q * r.f)) + "</b></span>").join("")
     + "<span>סה״כ <b>" + g(merged.reduce((a, x) => a + round05(x.q * r.f), 0)) + "</b></span></div>";
 }
+function updateLeftover(card) {
+  const date = card.dataset.date, s = sel(date), type = s ? s.value : "";
+  const box = card.querySelector(".leftover-box");
+  if (!box) return;
+  const rows = [...card.querySelectorAll(".detail-row")];
+  const details = rows.map(rowValues);
+  const colour = materialBases(type).includes("צבע");
+  const split = colour && isSplit(type, details);
+  // תגית שורש/קצוות על שורות הצבע
+  rows.forEach((row, i) => {
+    const tag = row.querySelector(".zone-tag"), isColour = colour && detailMaterial(type, details[i]) === "צבע";
+    if (!tag) return;
+    tag.hidden = !(split && isColour);
+    if (!tag.hidden) { const z = zoneOf(details[i], true); tag.textContent = z; tag.classList.toggle("ends", z === "קצוות"); }
+  });
+  const btns = card.querySelector(".zone-btns");
+  const wantBtns = !colour ? "" : split ? "split" : "single";
+  if (btns && btns.dataset.mode !== wantBtns) {
+    btns.dataset.mode = wantBtns; btns.innerHTML = "";
+    const add = (label, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.addEventListener("click", fn); btns.appendChild(b); };
+    const addRow = (zone) => { const r = newRow(date, isCombined(type) ? "צבע" : ""); r.querySelector('input[name="zone"]').value = zone; applyFieldSet(r, type); updateCosts(); updateLeftovers(); };
+    if (wantBtns === "single") add("+ צבע לקצוות (קערה נוספת)", () => {
+      card.querySelectorAll(".detail-row").forEach(r => { if (rowMaterial(type, r) === "צבע") r.querySelector('input[name="zone"]').value = "שורש"; });
+      addRow("קצוות");
+    });
+    if (wantBtns === "split") { add("+ שורת שורש", () => addRow("שורש")); add("+ שורת קצוות", () => addRow("קצוות")); }
+  }
+  const items = mixItems(type, details);
+  box.hidden = !items.length;
+  if (!items.length) return;
+  const leftInp = box.querySelector('input[name="visit_leftover"]'), timeInp = box.querySelector('input[name="visit_times"]');
+  const groups = split ? ZONES.filter(z => details.some(d => detailMaterial(type, d) === "צבע" && zoneOf(d, true) === z)) : [""];
+  const wrap = box.querySelector(".zone-groups");
+  const key = groups.join(",");
+  if (wrap.dataset.key !== key) {  // בונים מחדש רק כשהקערות משתנות (כדי לא לאבד פוקוס)
+    wrap.dataset.key = key;
+    const lv = parseZoned(leftInp.value), tv = parseZoned(timeInp.value);
+    wrap.innerHTML = groups.map(z => "<div class='zone-group' data-zone='" + z + "'>"
+      + (z ? "<h4>צבע ל" + z + "</h4>" : "")
+      + "<div class='zone-inputs'><label><span class='muted'>שארית בקערה (גרם)</span><input type='text' inputmode='decimal' class='z-left' placeholder='0'></label>"
+      + "<label><span class='muted'>זמן המתנה (דק׳)</span><input type='text' inputmode='numeric' class='z-time' placeholder='0'></label></div>"
+      + "<div class='next-mix'></div></div>").join("");
+    wrap.querySelectorAll(".zone-group").forEach(gr => {
+      const z = gr.dataset.zone;
+      gr.querySelector(".z-left").value = lv[z] || (z === "שורש" ? lv[""] : !z ? lv["שורש"] : "") || "";
+      gr.querySelector(".z-time").value = tv[z] || (z === "שורש" ? tv[""] : !z ? tv["שורש"] : "") || "";
+    });
+  }
+  // שומרים את השארית והזמן של כל קערה בשדות הנסתרים של הביקור
+  const lv = {}, tv = {};
+  wrap.querySelectorAll(".zone-group").forEach(gr => {
+    const z = gr.dataset.zone, left = gr.querySelector(".z-left").value;
+    lv[z] = left; tv[z] = gr.querySelector(".z-time").value;
+    const zItems = mixItems(type, details.map(d => zoneOf(d, split) === z ? d : {}));
+    gr.querySelector(".next-mix").innerHTML = zItems.length ? mixHtml(zItems, left) : "<span class='muted'>אין עדיין כמויות בקערה הזו.</span>";
+  });
+  leftInp.value = joinZoned(lv); timeInp.value = joinZoned(tv);
+}
+document.addEventListener("click", (e) => {
+  const tag = e.target.closest(".zone-tag");
+  if (!tag) return;
+  const inp = tag.closest(".detail-row").querySelector('input[name="zone"]');
+  inp.value = inp.value === "קצוות" ? "שורש" : "קצוות";
+  updateLeftovers();
+});
 const updateLeftovers = () => document.querySelectorAll(".visit-card").forEach(updateLeftover);
 document.addEventListener("input", (e) => { if (e.target.closest(".visit-card")) updateLeftovers(); });
 document.addEventListener("change", (e) => { if (e.target.closest(".visit-card")) setTimeout(updateLeftovers, 0); });
@@ -510,11 +586,18 @@ document.querySelectorAll(".copy-prev").forEach(btn => {
     while (rows().length < want.length) container.appendChild(rows()[rows().length - 1].cloneNode(true));
     while (rows().length > want.length && rows().length > 1) rows()[rows().length - 1].remove();
     // אם בביקור הקודם נשארה שארית - הכמויות של הצבע לפי מה שנמרח בפועל, באותו יחס
-    const items = mixItems(src.treatment_type, want);
-    const r = usedFactor(items, src.leftover);
-    const scaled = {};
-    if (r) items.forEach(x => { scaled[x.i + ":" + x.field] = String(round05(x.q * r.f)); });
-    rows().forEach((row, i) => DETAIL_KEYS.concat(["material"]).forEach(k => {
+    const split = isSplit(src.treatment_type, want), lv = parseZoned(src.leftover);
+    const scaled = {}; let r = null;
+    (split ? ZONES : [""]).forEach(z => {
+      const items = mixItems(src.treatment_type, want.map(d => zoneOf(d, split) === z ? d : {}));
+      const rz = usedFactor(items, lv[z] || (split ? "" : lv["שורש"]));
+      if (!rz) return;
+      r = r ? { used: r.used + rz.used, total: r.total + rz.total } : rz;
+      items.forEach(x => { scaled[x.i + ":" + x.field] = String(round05(x.q * rz.f)); });
+    });
+    const card = btn.closest(".visit-card"), tInp = card.querySelector('input[name="visit_times"]');
+    if (tInp) { tInp.value = src.times || ""; const w = card.querySelector(".zone-groups"); if (w) w.dataset.key = ""; }
+    rows().forEach((row, i) => DETAIL_KEYS.concat(["material", "zone"]).forEach(k => {
       const inp = row.querySelector('input[name="' + k + '"]');
       if (inp) inp.value = scaled[i + ":" + k] || (want[i] && want[i][k]) || "";
     }));
