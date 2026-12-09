@@ -2417,6 +2417,19 @@ def color_sort_key(number):
     return (0 if is_base else 1, level, tone, text)
 
 
+# תמונת אריזה לכל חברה (static/brands); מתאים גם לכתיב באנגלית
+BRAND_IMAGES = {("קיון", "keune"): "brands/keune.jpg"}
+
+
+@app.template_global()
+def brand_image(company):
+    c = re.sub(r"\s+", "", str(company or "")).lower()
+    for names, path in BRAND_IMAGES.items():
+        if c and any(n in c for n in names):
+            return url_for("static", filename=path)
+    return ""
+
+
 def inv_key(material, company, number, itype):
     """זהות של פריט במלאי, סלחנית: בלי רווחים/אותיות גדולות בחברה, מספר צבע
     בלי / . -, ו"רגיל" = בלי סוג. אותו מפתח = אותו פריט (שורה אחת)."""
