@@ -147,6 +147,14 @@
       </button>
       <span class="add-mat-btns" data-date="{{ row.date }}"></span>
       <div class="cost-line" data-date="{{ row.date }}" hidden></div>
+      <div class="leftover-box" data-date="{{ row.date }}" hidden>
+        <label>
+          <span class="muted">שארית בקערה אחרי המריחה (גרם)</span>
+          <input type="hidden" name="leftover_date" value="{{ row.date }}">
+          <input type="text" inputmode="decimal" name="visit_leftover" value="{{ row.leftover }}" placeholder="0">
+        </label>
+        <div class="next-mix"></div>
+      </div>
       <label class="visit-note">
         <span class="muted">הערה לביקור</span>
         <input type="hidden" name="note_date" value="{{ row.date }}">
@@ -176,6 +184,13 @@
   .copy-prev { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 700; margin-inline-end: 6px; }
   .row-tag { align-self: center; padding: 4px 10px; border-radius: 999px; background: var(--gold-grad); color: var(--on-accent); font-weight: 800; font-size: 13px; min-width: 48px; text-align: center; }
   .add-mat-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); cursor: pointer; font-size: 13px; margin-inline-end: 6px; }
+  .leftover-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .leftover-box label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+  .leftover-box input[name="visit_leftover"] { width: 80px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; font-weight: 700; }
+  .next-mix { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .next-mix .mix-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .next-mix .mix-items span { padding: 4px 10px; border-radius: 999px; background: var(--chip); border: 1px solid var(--line); }
+  .next-mix .mix-items b { color: var(--accent); }
   .copy-msg { font-size: 12px; margin-inline-end: 6px; }
   .visit-note { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
   .visit-note span { font-size: 12px; }
@@ -196,17 +211,18 @@ function materialBases(type) {
 }
 const BLEACH_WORDS = ["הבהרה", "אבקה", "בלונד", "בליץ", "בליצ", "פסים"];
 // בטיפול משולב ("פסים וצבע"): חומר הבהרה -> פסים, שורה עם מספר צבע -> צבע
-function rowMaterial(type, row) {
+function detailMaterial(type, d) {
   const bases = materialBases(type);
   if (bases.length <= 1) return bases[0] || "";
-  const chosen = ((row.querySelector('input[name="material"]') || {}).value || "").trim();
+  const chosen = String(d.material || "").trim();
   if (bases.includes(chosen)) return chosen;
-  const td = (row.querySelector('input[name="type_detail"]') || {}).value || "";
-  const num = ((row.querySelector('input[name="number"]') || {}).value || "").trim();
+  const td = String(d.type_detail || ""), num = String(d.number || "").trim();
   if (bases.includes("פסים") && BLEACH_WORDS.some(w => td.includes(w))) return "פסים";
   if (bases.includes("צבע") && num) return "צבע";
   return bases[0];
 }
+const rowValues = (row) => { const o = {}; row.querySelectorAll('input[type="text"], input[name="material"]').forEach(i => { o[i.name] = i.value; }); return o; };
+function rowMaterial(type, row) { return detailMaterial(type, rowValues(row)); }
 function fieldSetFor(type) {
   const bases = materialBases(type);
   if (!bases.length) return FIELD_SET_DEFAULT;
@@ -403,6 +419,57 @@ function updateCosts() {
     sum.innerHTML = "<span class='muted'>חומרים ב-" + visits + " ביקורים:</span><span>עלות <b>" + money(totCost) + "</b></span><span>רווח <b>" + money(totProfit) + "</b></span>";
   }
 }
+// ---- שארית בקערה: כמה להכין בפעם הבאה, באותו יחס בין הצבעים והחמצן ----
+const round05 = (x) => Math.round(x * 2) / 2;
+const g = (x) => (Math.round(x * 10) / 10).toLocaleString("he-IL") + " ג׳";
+// רכיבי התערובת של הצבע בביקור: [{label, q, i, field}]
+function mixItems(type, details) {
+  const out = [];
+  if (!materialBases(type).includes("צבע")) return out;
+  details.forEach((d, i) => {
+    if (detailMaterial(type, d) !== "צבע") return;
+    const q = parseQty(d.amount);
+    if (q) out.push({ label: String(d.number || d.type_detail || d.company || "צבע").trim(), q, i, field: "amount" });
+    const o = parseQty(d.oxidant_amount);
+    if (o) out.push({ label: "חמצן" + (String(d.oxidant_type || "").trim() ? " " + d.oxidant_type.trim() : ""), q: o, i, field: "oxidant_amount" });
+  });
+  return out;
+}
+// היחס בין מה שנמרח בפועל למה שהוכן (null כשאין שארית)
+function usedFactor(items, leftover) {
+  const total = items.reduce((a, x) => a + x.q, 0), L = parseQty(leftover);
+  if (!total || !L || L >= total) return null;
+  return { f: (total - L) / total, total, used: total - L };
+}
+function updateLeftover(card) {
+  const date = card.dataset.date, s = sel(date), type = s ? s.value : "";
+  const box = card.querySelector(".leftover-box");
+  if (!box) return;
+  const details = [...card.querySelectorAll(".detail-row")].map(rowValues);
+  const items = mixItems(type, details);
+  box.hidden = !items.length;
+  if (!items.length) return;
+  const inp = box.querySelector('input[name="visit_leftover"]'), out = box.querySelector(".next-mix");
+  const total = items.reduce((a, x) => a + x.q, 0);
+  const r = usedFactor(items, inp.value);
+  if (!r) {
+    out.innerHTML = "<span class='muted'>הוכנו " + g(total) + ". אם נשארה שארית, רשמו כמה גרם, ויחושב כמה להכין בפעם הבאה באותו יחס.</span>"
+      + (parseQty(inp.value) >= total ? " <span class='muted'>(השארית גדולה מהכמות שהוכנה)</span>" : "");
+    return;
+  }
+  // מאחדים רכיבים זהים (למשל חמצן באותו אחוז בשתי שורות)
+  const merged = [];
+  items.forEach(x => { const m = merged.find(y => y.label === x.label); if (m) m.q += x.q; else merged.push({ label: x.label, q: x.q }); });
+  merged.sort((x, y) => (x.label.startsWith("חמצן") ? 1 : 0) - (y.label.startsWith("חמצן") ? 1 : 0));
+  out.innerHTML = "הוכנו " + g(total) + ", נמרחו <b>" + g(r.used) + "</b> (" + Math.round(r.f * 100) + "%)."
+    + "<div><b>לפעם הבאה להכין:</b></div><div class='mix-items'>"
+    + merged.map(x => "<span>" + x.label + " <b>" + g(round05(x.q * r.f)) + "</b></span>").join("")
+    + "<span>סה״כ <b>" + g(merged.reduce((a, x) => a + round05(x.q * r.f), 0)) + "</b></span></div>";
+}
+const updateLeftovers = () => document.querySelectorAll(".visit-card").forEach(updateLeftover);
+document.addEventListener("input", (e) => { if (e.target.closest(".visit-card")) updateLeftovers(); });
+document.addEventListener("change", (e) => { if (e.target.closest(".visit-card")) setTimeout(updateLeftovers, 0); });
+document.addEventListener("click", (e) => { if (e.target.closest(".copy-prev, .add-detail-row, .add-mat-btns")) setTimeout(updateLeftovers, 0); });
 document.addEventListener("input", (e) => { if (e.target.closest(".visit-card")) updateCosts(); });
 document.addEventListener("change", (e) => { if (e.target.closest(".visit-card")) setTimeout(updateCosts, 0); });
 document.addEventListener("click", (e) => { if (e.target.closest(".copy-prev, .add-detail-row")) setTimeout(updateCosts, 0); });
@@ -442,13 +509,19 @@ document.querySelectorAll(".copy-prev").forEach(btn => {
     const want = src.details.filter(d => DETAIL_KEYS.some(k => (d[k] || "").trim()));
     while (rows().length < want.length) container.appendChild(rows()[rows().length - 1].cloneNode(true));
     while (rows().length > want.length && rows().length > 1) rows()[rows().length - 1].remove();
+    // אם בביקור הקודם נשארה שארית - הכמויות של הצבע לפי מה שנמרח בפועל, באותו יחס
+    const items = mixItems(src.treatment_type, want);
+    const r = usedFactor(items, src.leftover);
+    const scaled = {};
+    if (r) items.forEach(x => { scaled[x.i + ":" + x.field] = String(round05(x.q * r.f)); });
     rows().forEach((row, i) => DETAIL_KEYS.concat(["material"]).forEach(k => {
       const inp = row.querySelector('input[name="' + k + '"]');
-      if (inp) inp.value = (want[i] && want[i][k]) || "";
+      if (inp) inp.value = scaled[i + ":" + k] || (want[i] && want[i][k]) || "";
     }));
     refreshVisit(date);
     const msg = document.querySelector('.copy-msg[data-date="' + CSS.escape(date) + '"]');
-    if (msg) msg.textContent = "הועתק מ-" + src.date_display + ". אפשר לשנות, ואז שמירה.";
+    if (msg) msg.textContent = "הועתק מ-" + src.date_display
+      + (r ? " לפי הכמות שנמרחה בפועל (" + g(r.used) + " מתוך " + g(r.total) + ")" : "") + ". אפשר לשנות, ואז שמירה.";
   });
 });
 document.querySelectorAll(".treatment-type-select").forEach(s => s.addEventListener("change", updateCopyButtons));
@@ -467,5 +540,6 @@ document.querySelectorAll(".add-detail-row").forEach(btn => {
   });
 });
 updateCosts();
+updateLeftovers();
 </script>
 {% endblock %}

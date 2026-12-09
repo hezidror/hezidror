@@ -44,7 +44,7 @@ PRICES_SHEET_WRITE_START = "Prices!A2"
 # Amount, OxidantType, OxidantAmount, VisitNote, Price.
 # VisitNote - הערה אחת לכל ביקור (לקוח+תאריך), נשמרת רק בשורה הראשונה (RowIndex 0).
 # Price - מחיר ששולם בפועל בביקור, כשהוא שונה מהמחירון (ריק = לפי המחירון).
-CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:M5000"
+CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:N5000"
 CLIENT_NOTES_SHEET_WRITE_START = "ClientNotes!A2"
 
 # אפליקציית המספרה (צ'ק-אין בברקוד + כרטיסייה):
@@ -509,6 +509,8 @@ def load_client_notes():
                 entry["price"] = float(row[11])
             except ValueError:
                 pass
+        if len(row) > 13 and row[13].strip() and not entry.get("leftover"):
+            entry["leftover"] = row[13].strip()
         entry["details"].append((row_index, detail))
 
     for entry in notes.values():
@@ -537,6 +539,7 @@ def save_client_notes(notes):
                 entry.get("note", "") if idx == 0 else "",
                 (entry["price"] if entry.get("price") is not None else "") if idx == 0 else "",
                 d.get("material", ""),
+                entry.get("leftover", "") if idx == 0 else "",
             ])
     if rows:
         service.spreadsheets().values().update(
@@ -1025,7 +1028,13 @@ def client_card(name):
             if d.strip()
         }
 
-        for date in set(treatment_type_by_date) | set(note_by_date) | set(price_by_date):
+        leftover_by_date = {
+            d.strip(): v.strip()
+            for d, v in zip(request.form.getlist("leftover_date"), request.form.getlist("visit_leftover"))
+            if d.strip() and v.strip()
+        }
+
+        for date in set(treatment_type_by_date) | set(note_by_date) | set(price_by_date) | set(leftover_by_date):
             treatment_type = treatment_type_by_date.get(date, "")
             details = details_by_date.get(date, [])
             # השדה הישן של "הערה" בתוך השורה הועבר להערת הביקור - לא שומרים אותו פעמיים
@@ -1039,6 +1048,8 @@ def client_card(name):
                 continue
             all_notes[(name, date)] = {"treatment_type": treatment_type, "details": details,
                                        "note": note, "price": price}
+            if leftover_by_date.get(date):
+                all_notes[(name, date)]["leftover"] = leftover_by_date[date]
 
         save_client_notes(all_notes)
         _cache["data"] = None  # ההכנסות יחושבו מחדש עם המחירים שעודכנו
@@ -1084,6 +1095,7 @@ def client_card(name):
             "treatment_type": note.get("treatment_type") or treatment,
             "details": note.get("details") or [{}],
             "note": visit_note_for({**note, "treatment_type": note.get("treatment_type") or treatment}) if note else "",
+            "leftover": note.get("leftover", "") if note else "",
         })
     # תמיד יש שורה לביקור של היום (גם ללקוח שלא ביומן / בלי תור), כדי שאפשר
     # יהיה לרשום צבע וטיפול כשהוא מגיע.
@@ -1111,6 +1123,7 @@ def client_card(name):
             "treatment_type": tt,
             "details": note.get("details") or [{}],
             "note": visit_note_for(note) if note else "",
+            "leftover": note.get("leftover", "") if note else "",
             "walk_in": True,
             "is_today": date_key == today_key,
         })
