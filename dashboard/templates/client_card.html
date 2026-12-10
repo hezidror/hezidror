@@ -132,6 +132,7 @@
           <input type="hidden" name="zone" value="{{ detail.get('zone', '') }}">
           <span class="row-tag" hidden></span>
           <button type="button" class="zone-tag" hidden title="לחיצה מחליפה בין שורש לקצוות"></button>
+          <button type="button" class="row-del" title="מחיקת השורה" aria-label="מחיקת השורה">✕</button>
           {% for key in ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount"] %}
           <span class="field" data-field="{{ key }}" style="display:flex; flex-direction:column; gap:3px;">
             <label class="muted" style="font-size:12px;"></label>
@@ -194,6 +195,9 @@
   .zone-group h4 { margin: 0 0 6px; font-size: 14px; color: var(--accent); }
   .zone-inputs { display: flex; gap: 14px; flex-wrap: wrap; }
   .zone-inputs input { width: 70px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: center; font-weight: 700; }
+  .detail-row { position: relative; padding-inline-end: 34px; }
+  .row-del { position: absolute; inset-inline-end: 0; top: 2px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
+  .row-del:hover { color: var(--danger); border-color: var(--danger); }
   .zone-tag { align-self: center; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-weight: 800; font-size: 13px; cursor: pointer; }
   .zone-tag.ends { background: var(--accent); color: var(--on-accent); }
   .zone-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; font-size: 13px; font-weight: 700; margin-inline-end: 6px; margin-top: 6px; }
@@ -540,6 +544,15 @@ function updateLeftover(card) {
   });
   leftInp.value = joinZoned(lv); timeInp.value = joinZoned(tv);
 }
+// מחיקת שורה: השורה האחרונה בביקור רק מתרוקנת (צריך לפחות שורה אחת לתבנית)
+document.addEventListener("click", (e) => {
+  const del = e.target.closest(".row-del");
+  if (!del) return;
+  const row = del.closest(".detail-row"), rows = row.parentElement.querySelectorAll(".detail-row");
+  if (rows.length > 1) row.remove();
+  else { row.querySelectorAll('input[type="text"]').forEach(i => { i.value = ""; }); row.querySelector('input[name="zone"]').value = ""; }
+  updateCosts(); updateLeftovers();
+});
 document.addEventListener("click", (e) => {
   const tag = e.target.closest(".zone-tag");
   if (!tag) return;
