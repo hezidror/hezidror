@@ -133,7 +133,7 @@
           <span class="row-tag" hidden></span>
           <button type="button" class="zone-tag" hidden title="לחיצה מחליפה בין שורש לקצוות"></button>
           <button type="button" class="row-del" title="מחיקת השורה" aria-label="מחיקת השורה">✕</button>
-          {% for key in ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount"] %}
+          {% for key in ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount", "shampoo_amount"] %}
           <span class="field" data-field="{{ key }}" style="display:flex; flex-direction:column; gap:3px;">
             <label class="muted" style="font-size:12px;"></label>
             <input type="text" name="{{ key }}" value="{{ detail.get(key, '') }}"
@@ -229,11 +229,18 @@ function materialBases(type) {
 }
 const BLEACH_WORDS = ["הבהרה", "אבקה", "בלונד", "בליץ", "בליצ", "פסים"];
 // בטיפול משולב ("פסים וצבע"): חומר הבהרה -> פסים, שורה עם מספר צבע -> צבע
+// חומרים שאפשר להוסיף כשורה גם כשהם לא בשם הטיפול: בפסים עושים לפעמים שטיפה לפסים
+const EXTRA_ROW_MATERIALS = { "פסים": ["שטיפה"] };
+function rowMats(type) {
+  const out = materialBases(type).slice();
+  out.slice().forEach(b => (EXTRA_ROW_MATERIALS[b] || []).forEach(m => { if (!out.includes(m)) out.push(m); }));
+  return out;
+}
 function detailMaterial(type, d) {
+  const all = rowMats(type), chosen = String(d.material || "").trim();
+  if (all.length > 1 && all.includes(chosen)) return chosen;
   const bases = materialBases(type);
   if (bases.length <= 1) return bases[0] || "";
-  const chosen = String(d.material || "").trim();
-  if (bases.includes(chosen)) return chosen;
   const td = String(d.type_detail || ""), num = String(d.number || "").trim();
   if (bases.includes("פסים") && BLEACH_WORDS.some(w => td.includes(w))) return "פסים";
   if (bases.includes("צבע") && num) return "צבע";
@@ -251,7 +258,7 @@ function fieldSetFor(type) {
 }
 
 // בטיפול משולב ("צבע ופסים") כל שורה שייכת לחומר אחד ומקבלת את השדות שלו
-const isCombined = (type) => materialBases(type).length > 1;
+const isCombined = (type) => rowMats(type).length > 1;
 function applyFieldSet(detailRowEl, type) {
   const labelByKey = {};
   const matInp = detailRowEl.querySelector('input[name="material"]');
@@ -282,6 +289,7 @@ function newRow(date, mat) {
   const clone = rows[rows.length - 1].cloneNode(true);
   clone.querySelectorAll('input[type="text"]').forEach(inp => { inp.value = ""; });
   clone.querySelector('input[name="material"]').value = mat || "";
+  const z = clone.querySelector('input[name="zone"]'); if (z) z.value = "";
   container.appendChild(clone);
   return clone;
 }
@@ -306,7 +314,7 @@ function refreshVisit(date) {
   const matBtns = document.querySelector('.add-mat-btns[data-date="' + CSS.escape(date) + '"]');
   if (matBtns) {
     matBtns.innerHTML = "";
-    if (isCombined(type)) materialBases(type).forEach(b => {
+    if (isCombined(type)) rowMats(type).forEach(b => {
       const btn = document.createElement("button");
       btn.type = "button"; btn.textContent = "+ שורת " + b;
       btn.addEventListener("click", () => { applyFieldSet(newRow(date, b), type); updateCosts(); });
@@ -398,12 +406,12 @@ function visitCost(card) {
   card.querySelectorAll(".detail-row").forEach(row => {
     const company = (row.querySelector('input[name="company"]') || {}).value || "";
     const mtype = (row.querySelector('input[name="type_detail"]') || {}).value || "";
-    [["amount", FIELD_MATERIAL.amount || rowMaterial(type, row)], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount]].forEach(([field, mat]) => {
+    [["amount", FIELD_MATERIAL.amount || rowMaterial(type, row)], ["oxidant_amount", FIELD_MATERIAL.oxidant_amount], ["shampoo_amount", FIELD_MATERIAL.shampoo_amount]].forEach(([field, mat]) => {
       const inp = row.querySelector('input[name="' + field + '"]');
       if (!inp || !mat || inp.closest(".field").style.display === "none") return;
       const q = parseQty(inp.value);
       if (!q) return;
-      const codeInp = row.querySelector('input[name="' + (field === "amount" ? "number" : "oxidant_type") + '"]');
+      const codeInp = field === "shampoo_amount" ? null : row.querySelector('input[name="' + (field === "amount" ? "number" : "oxidant_type") + '"]');
       const pu = findPrice(mat, company, codeInp ? codeInp.value : "", field === "amount" ? (mtype + " " + type) : "");
       if (pu == null) { missing.add(mat); return; }
       cost += q * pu; used++;
@@ -570,7 +578,7 @@ document.addEventListener("click", (e) => { if (e.target.closest(".copy-prev, .a
 
 // ---- "מלא כמו הביקור הקודם": מעתיק סוג טיפול ושורות חומרים מביקור קודם ----
 const VISITS = {{ history|tojson }};
-const DETAIL_KEYS = ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount"];
+const DETAIL_KEYS = ["company", "type_detail", "number", "amount", "oxidant_type", "oxidant_amount", "shampoo_amount"];
 const hasDetails = (v) => (v.details || []).some(d => DETAIL_KEYS.some(k => (d[k] || "").trim()));
 const sel = (date) => document.querySelector('.treatment-type-select[data-date="' + CSS.escape(date) + '"]');
 

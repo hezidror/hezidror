@@ -44,7 +44,7 @@ PRICES_SHEET_WRITE_START = "Prices!A2"
 # Amount, OxidantType, OxidantAmount, VisitNote, Price.
 # VisitNote - הערה אחת לכל ביקור (לקוח+תאריך), נשמרת רק בשורה הראשונה (RowIndex 0).
 # Price - מחיר ששולם בפועל בביקור, כשהוא שונה מהמחירון (ריק = לפי המחירון).
-CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:P5000"
+CLIENT_NOTES_SHEET_DATA_RANGE = "ClientNotes!A2:Q5000"
 CLIENT_NOTES_SHEET_WRITE_START = "ClientNotes!A2"
 
 # אפליקציית המספרה (צ'ק-אין בברקוד + כרטיסייה):
@@ -148,6 +148,7 @@ TREATMENT_FIELD_SETS = {
         {"key": "amount", "label": "כמות שטיפה"},
         {"key": "oxidant_type", "label": "סוג חמצן"},
         {"key": "oxidant_amount", "label": "כמות חמצן"},
+        {"key": "shampoo_amount", "label": "כמות שמפו"},
     ],
     "פסים": [
         {"key": "company", "label": "חברה"},
@@ -183,15 +184,28 @@ def material_bases(treatment_type):
 BLEACH_WORDS = ("הבהרה", "אבקה", "בלונד", "בליץ", "בליצ", "פסים")
 
 
+# חומרים שאפשר להוסיף כשורה גם כשהם לא בשם הטיפול: בפסים עושים לפעמים שטיפה לפסים
+EXTRA_ROW_MATERIALS = {"פסים": ["שטיפה"]}
+
+
+def row_materials_for(treatment_type):
+    """כל החומרים שיכולים להופיע כשורה בטיפול: החומרים בשם + תוספות (פסים -> שטיפה)."""
+    out = list(material_bases(treatment_type))
+    for b in list(out):
+        out += [m for m in EXTRA_ROW_MATERIALS.get(b, []) if m not in out]
+    return out
+
+
 def row_material(treatment_type, detail):
     """החומר של שורה בכרטסת. בטיפול משולב ("פסים וצבע") כל שורה לפי מה שמולא:
     חומר הבהרה/אבקה -> פסים, שורה עם מספר צבע -> צבע, אחרת החומר הראשון בשם."""
+    allowed = row_materials_for(treatment_type)
+    detail = detail or {}
+    if len(allowed) > 1 and detail.get("material") in allowed:  # נבחר בכרטסת (שורת צבע / פסים / שטיפה)
+        return detail["material"]
     bases = material_bases(treatment_type)
     if len(bases) <= 1:
         return bases[0] if bases else ""
-    detail = detail or {}
-    if detail.get("material") in bases:  # נבחר בכרטסת (שורת צבע / שורת פסים)
-        return detail["material"]
     td = str(detail.get("type_detail", ""))
     if "פסים" in bases and any(w in td for w in BLEACH_WORDS):
         return "פסים"
@@ -497,6 +511,8 @@ def load_client_notes():
             "oxidant_type": row[8] if len(row) > 8 else "",
             "oxidant_amount": row[9] if len(row) > 9 else "",
         }
+        if len(row) > 16 and row[16].strip():
+            detail["shampoo_amount"] = row[16].strip()
         if len(row) > 12 and row[12].strip():
             detail["material"] = row[12].strip()
         if len(row) > 14 and row[14].strip():
@@ -546,6 +562,7 @@ def save_client_notes(notes):
                 entry.get("leftover", "") if idx == 0 else "",
                 d.get("zone", ""),
                 entry.get("times", "") if idx == 0 else "",
+                d.get("shampoo_amount", ""),
             ])
     if rows:
         service.spreadsheets().values().update(
@@ -999,13 +1016,15 @@ def client_card(name):
         detail_oxidant_amounts = request.form.getlist("oxidant_amount")
         row_materials = request.form.getlist("material")
         row_materials += [""] * (len(detail_dates) - len(row_materials))
+        row_shampoo = request.form.getlist("shampoo_amount")
+        row_shampoo += [""] * (len(detail_dates) - len(row_shampoo))
         row_zones = request.form.getlist("zone")
         row_zones += [""] * (len(detail_dates) - len(row_zones))
 
         details_by_date = defaultdict(list)
-        for detail_date, company, type_detail, number, amount, oxidant_type, oxidant_amount, row_mat, zone in zip(
+        for detail_date, company, type_detail, number, amount, oxidant_type, oxidant_amount, row_mat, zone, shampoo in zip(
             detail_dates, companies, type_details, numbers, amounts, detail_oxidant_types, detail_oxidant_amounts,
-            row_materials, row_zones,
+            row_materials, row_zones, row_shampoo,
         ):
             detail_date = detail_date.strip()
             detail = {
@@ -1016,8 +1035,10 @@ def client_card(name):
                 "oxidant_type": oxidant_type.strip(),
                 "oxidant_amount": oxidant_amount.strip(),
             }
+            if shampoo.strip():
+                detail["shampoo_amount"] = shampoo.strip()
             if detail_date and any(detail.values()):
-                if len(material_bases(treatment_type_by_date.get(detail_date, ""))) > 1 and row_mat.strip():
+                if len(row_materials_for(treatment_type_by_date.get(detail_date, ""))) > 1 and row_mat.strip():
                     detail["material"] = row_mat.strip()
                 if zone.strip():
                     detail["zone"] = zone.strip()
@@ -2228,8 +2249,8 @@ def finance_save():
 # יחידות: הכל מומר לגרם / מ"ל (ליטר וק"ג = 1000)
 MATERIAL_UNITS = {"גרם": 1, "מ\"ל": 1, "ק\"ג": 1000, "ליטר": 1000}
 # איזה חומר נמדד בכל שדה כמות בכרטסת: "amount" לפי סוג הטיפול, "oxidant_amount" = חמצן
-AMOUNT_FIELD_MATERIAL = {"oxidant_amount": "חמצן"}
-MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים", "שטיפה"]
+AMOUNT_FIELD_MATERIAL = {"oxidant_amount": "חמצן", "shampoo_amount": "שמפו"}
+MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים", "שטיפה", "שמפו"]
 
 
 def load_materials():
@@ -2307,9 +2328,9 @@ def materials_cost_by_month(year):
         cost, used = 0.0, False
         for d in entry.get("details") or []:
             base = row_material(entry.get("treatment_type", ""), d)
-            for field, mat in (("amount", base), ("oxidant_amount", "חמצן")):
+            for field, mat in (("amount", base), ("oxidant_amount", "חמצן"), ("shampoo_amount", "שמפו")):
                 q = parse_qty(d.get(field, ""))
-                code = d.get("number") if field == "amount" else d.get("oxidant_type")
+                code = {"amount": d.get("number"), "oxidant_amount": d.get("oxidant_type")}.get(field, "")
                 mt = f'{d.get("type_detail", "")} {entry.get("treatment_type", "")}' if field == "amount" else ""
                 pu = (price_per_unit(materials, inv_prices, mat, d.get("company", ""), code or "", mt)
                       if q and mat else None)
@@ -2516,6 +2537,7 @@ def inventory_status():
             if base:
                 uses.append((base, d.get("company", ""), d.get("number") or d.get("type_detail", ""), d.get("amount", ""), ctype))
             uses.append(("חמצן", d.get("company", ""), d.get("oxidant_type", ""), d.get("oxidant_amount", ""), ""))
+            uses.append(("שמפו", d.get("company", ""), "", d.get("shampoo_amount", ""), ""))
             for material, company, code, qty_text, ctype in uses:
                 q = parse_qty(qty_text)
                 if not q:
