@@ -35,6 +35,7 @@
   .personal input { padding: 12px; border-radius: 10px; font-size: 18px; width: 100%; }
   .cashleft-stat { background: var(--surface); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
   .cashleft-stat b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .pnote { color: var(--muted); font-size: 12px; font-weight: 400; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .tbl { overflow-x: auto; }
   table { font-variant-numeric: tabular-nums; }
@@ -77,7 +78,7 @@
     </div>
 
     {% if day_personal %}
-    <div class="cashleft-stat"><span class="muted">ללא מס {{ money(day_notax or 0) }} − הוצאות אישיות {{ money(day_personal) }} =</span><span>יתרה ללא מס</span><b>{{ money((day_notax or 0) - day_personal) }}</b></div>
+    <div class="cashleft-stat"><span class="muted">ללא מס {{ money(day_notax or 0) }} − הוצאות אישיות {{ money(day_personal) }} =</span><span>יתרה ללא מס</span><b>{{ money((day_notax or 0) - day_personal) }}</b>{% if form_entry.personal_note %}<span class="muted">· {{ form_entry.personal_note }}</span>{% endif %}</div>
     {% endif %}
 
     {% if is_future %}
@@ -104,7 +105,9 @@
                  value="{{ val(form_entry.personal) if form_entry else '' }}"></label>
         <div class="sum"><span>יתרה ללא מס</span><b id="cashleft">0₪</b></div>
       </div>
-      <p class="muted" style="margin:0;font-size:13px">הוצאות אישיות לא יורדות מההכנסות ומהרווח. הן רק מראות כמה נשאר מההכנסה ללא מס (ללא מס פחות הוצאות אישיות). את הפירוט אפשר לכתוב בהערה.</p>
+      <label class="notef"><span>על מה ההוצאה האישית</span>
+        <input name="personal_note" maxlength="200" autocomplete="off" placeholder="למשל: דלק 100₪, סופר 50₪" value="{{ form_entry.personal_note if form_entry else '' }}"></label>
+      <p class="muted" style="margin:0;font-size:13px">הוצאות אישיות לא יורדות מההכנסות ומהרווח. הן רק מראות כמה נשאר מההכנסה ללא מס (ללא מס פחות הוצאות אישיות).</p>
       {% if form_entry and form_entry.legacy %}
       <p class="muted" style="margin:0;font-size:13px">הסכום של היום הזה נרשם לפני הפיצול, והוא מוצג כמזומן. אפשר לחלק אותו ולשמור.</p>
       {% endif %}
@@ -140,7 +143,7 @@
             <td class="num">{{ opt(r.total) }}</td>
             <td class="num net">{{ opt(r.net) }}</td>
             <td class="num">{{ diff(r.diff) }}</td>
-            <td class="num">{{ opt(r.personal) }}</td>
+            <td class="num" title="{{ r.personal_note }}">{{ opt(r.personal) }}{% if r.personal_note %}<div class="pnote">{{ r.personal_note }}</div>{% endif %}</td>
             <td class="num">{{ opt(r.cash_left) }}</td>
             <td class="hide-sm note-cell" title="{{ r.note }}">{{ r.note }}</td>
           </tr>

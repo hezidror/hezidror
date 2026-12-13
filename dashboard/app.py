@@ -59,7 +59,7 @@ CHECKINS_SHEET_DATA_RANGE = "Checkins!A2:D20000"
 NOSHOWS_TAB = "NoShows"
 # סגירת יום: הסכום שנכנס בפועל בכל יום, לעומת מה שיוצא לפי היומן.
 DAILY_TAB = "DailyTotals"
-DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:H5000"
+DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:I5000"
 # כספים: הוצאות (קבועות/משתנות), הכנסות ללא מס, והגדרות מס.
 EXPENSES_TAB = "Expenses"
 EXPENSES_SHEET_DATA_RANGE = "Expenses!A2:J5000"
@@ -84,7 +84,7 @@ TAB_HEADERS = {
     CHECKINS_TAB: ["Time", "Phone", "Name", "IsNew"],
     BROADCASTS_TAB: ["Time", "Mode", "Status", "Message"],
     NOSHOWS_TAB: ["EventId", "Client", "Date", "MarkedAt"],
-    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt", "Cash", "Credit", "NoTax", "Personal"],
+    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt", "Cash", "Credit", "NoTax", "Personal", "PersonalNote"],
     EXPENSES_TAB: ["Id", "Kind", "Date", "Start", "End", "Description", "Category", "Amount", "Vat", "Note"],
     OTHER_INCOME_TAB: ["Id", "Date", "Category", "Amount", "Note"],
     TAX_SETTINGS_TAB: ["Key", "Value"],
@@ -1862,13 +1862,14 @@ def load_daily_totals():
                      # יש סכום חייב במס שנרשם (לא רק הכנסה ללא מס) - רק אז היום נספר מול היומן
                      "has_tax": legacy or cash is not None or credit is not None,
                      "personal": personal,
+                     "personal_note": r[8] if len(r) > 8 else "",
                      # יש הכנסה כלשהי שנרשמה (ולא רק הוצאות אישיות)
                      "has_income": legacy or cash is not None or credit is not None or notax is not None,
                      "total": amount + (notax or 0)}
     return out
 
 
-def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal=None):
+def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal=None, personal_note=""):
     """שומר/מעדכן את הסכום של יום אחד (הכנסה ללא מס, מזומן, אשראי), או מוחק אותו.
     Amount = מזומן + אשראי בלבד (חייב במס). ההכנסה ללא מס נשמרת בנפרד (NoTax)."""
     rows = [r for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE, force=True)
@@ -1876,7 +1877,7 @@ def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal
     if not delete:
         rows.append([day, (cash or 0) + (credit or 0), note, local_now().isoformat(timespec="seconds"),
                      "" if cash is None else cash, "" if credit is None else credit,
-                     "" if notax is None else notax, "" if personal is None else personal])
+                     "" if notax is None else notax, "" if personal is None else personal, personal_note or ""])
     rows.sort(key=lambda r: r[0])
     if PRICES_SHEET_ID:
         ensure_tab(DAILY_TAB)
@@ -1944,7 +1945,8 @@ def daily_page():
                 credit = float(raw_credit) if raw_credit else None
                 notax = float(raw_notax) if raw_notax else None
                 personal = float(raw_personal) if raw_personal else None
-                save_daily_total(day, cash, credit, note, notax=notax, personal=personal)
+                save_daily_total(day, cash, credit, note, notax=notax, personal=personal,
+                                 personal_note=request.form.get("personal_note", "").strip()[:200])
                 flash("הסכום נשמר.")
             except ValueError:
                 flash("הסכום לא תקין. הקלידו מספר, למשל 1250.")
@@ -1990,6 +1992,7 @@ def daily_page():
                        "actual": a["amount"] if a else None, "note": a["note"] if a else "",
                        "cash": a["cash"] if a else None, "credit": a["credit"] if a else None,
                        "personal": personal_of(d),
+                       "personal_note": (all_daily.get(d) or {}).get("personal_note", ""),
                        # יתרה ללא מס: ההכנסה ללא מס פחות ההוצאות האישיות
                        "cash_left": (nt or 0) - (personal_of(d) or 0) if (nt or personal_of(d)) else None,
                        "diff": _diff(a["total"] if a else None, c["amount"])})
