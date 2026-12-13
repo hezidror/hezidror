@@ -1990,8 +1990,8 @@ def daily_page():
                        "actual": a["amount"] if a else None, "note": a["note"] if a else "",
                        "cash": a["cash"] if a else None, "credit": a["credit"] if a else None,
                        "personal": personal_of(d),
-                       "cash_left": ((a["cash"] or 0) if a else 0) - (personal_of(d) or 0)
-                                    if ((a and a["cash"] is not None) or personal_of(d)) else None,
+                       # יתרה ללא מס: ההכנסה ללא מס פחות ההוצאות האישיות
+                       "cash_left": (nt or 0) - (personal_of(d) or 0) if (nt or personal_of(d)) else None,
                        "diff": _diff(a["total"] if a else None, c["amount"])})
         m_cal += c["amount"]
         if a:
@@ -2036,8 +2036,8 @@ def daily_page():
         m_net=m_net, day_net=net_of_taxes(entry, shares.get(day_key[:7], 0.0), vat_rate),
         is_today=day == today, is_future=day > today,
         cal_day=cal_day, entry=entry, form_entry=form_entry,
-        day_personal=personal_of(day_key),
-        m_personal=m_personal, m_cash_left=m_cash - m_personal,
+        day_personal=personal_of(day_key), day_notax=(form_entry or {}).get("notax"),
+        m_personal=m_personal, m_cash_left=m_notax - m_personal,
         day_diff=_diff(entry["total"] if entry else None, cal_day["amount"]),
         month=month, month_label=f"{HEB_MONTHS[int(month[5:]) - 1]} {month[:4]}",
         prev_month=prev_m, next_month=next_m,
@@ -2045,7 +2045,7 @@ def daily_page():
         year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act,
         y_cash=sum(r["cash"] or 0 for r in y_rows),
         y_personal=sum(r["personal"] or 0 for r in y_rows),
-        y_cash_left=sum(r["cash"] or 0 for r in y_rows) - sum(r["personal"] or 0 for r in y_rows),
+        y_cash_left=sum(r["notax"] or 0 for r in y_rows) - sum(r["personal"] or 0 for r in y_rows),
         y_credit=sum(r["credit"] or 0 for r in y_rows),
         y_notax=sum(r["notax"] or 0 for r in y_rows), y_net=sum(r["net"] or 0 for r in y_rows), y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
     )
