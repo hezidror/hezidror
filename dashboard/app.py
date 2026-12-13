@@ -59,7 +59,7 @@ CHECKINS_SHEET_DATA_RANGE = "Checkins!A2:D20000"
 NOSHOWS_TAB = "NoShows"
 # סגירת יום: הסכום שנכנס בפועל בכל יום, לעומת מה שיוצא לפי היומן.
 DAILY_TAB = "DailyTotals"
-DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:G5000"
+DAILY_SHEET_DATA_RANGE = "DailyTotals!A2:H5000"
 # כספים: הוצאות (קבועות/משתנות), הכנסות ללא מס, והגדרות מס.
 EXPENSES_TAB = "Expenses"
 EXPENSES_SHEET_DATA_RANGE = "Expenses!A2:J5000"
@@ -84,7 +84,7 @@ TAB_HEADERS = {
     CHECKINS_TAB: ["Time", "Phone", "Name", "IsNew"],
     BROADCASTS_TAB: ["Time", "Mode", "Status", "Message"],
     NOSHOWS_TAB: ["EventId", "Client", "Date", "MarkedAt"],
-    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt", "Cash", "Credit", "NoTax"],
+    DAILY_TAB: ["Date", "Amount", "Note", "UpdatedAt", "Cash", "Credit", "NoTax", "Personal"],
     EXPENSES_TAB: ["Id", "Kind", "Date", "Start", "End", "Description", "Category", "Amount", "Vat", "Note"],
     OTHER_INCOME_TAB: ["Id", "Date", "Category", "Amount", "Note"],
     TAX_SETTINGS_TAB: ["Key", "Value"],
@@ -1852,18 +1852,23 @@ def load_daily_totals():
         cash = _num(r[4]) if len(r) > 4 else None
         credit = _num(r[5]) if len(r) > 5 else None
         notax = _num(r[6]) if len(r) > 6 else None
-        legacy = cash is None and credit is None and notax is None
+        # הוצאות אישיות ששולמו מהקופה: לא יורדות מההכנסות/הרווח, רק מיתרת המזומן
+        personal = _num(r[7]) if len(r) > 7 else None
+        legacy = cash is None and credit is None and notax is None and personal is None
         out[r[0]] = {"amount": amount, "note": r[2] if len(r) > 2 else "",
                      # שורה מלפני הפיצול: כל הסכום נחשב מזומן עד שמחלקים אותו
                      "cash": amount if legacy else cash, "credit": credit, "legacy": legacy,
                      "notax": notax,
                      # יש סכום חייב במס שנרשם (לא רק הכנסה ללא מס) - רק אז היום נספר מול היומן
                      "has_tax": legacy or cash is not None or credit is not None,
+                     "personal": personal,
+                     # יש הכנסה כלשהי שנרשמה (ולא רק הוצאות אישיות)
+                     "has_income": legacy or cash is not None or credit is not None or notax is not None,
                      "total": amount + (notax or 0)}
     return out
 
 
-def save_daily_total(day, cash, credit, note, delete=False, notax=None):
+def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal=None):
     """שומר/מעדכן את הסכום של יום אחד (הכנסה ללא מס, מזומן, אשראי), או מוחק אותו.
     Amount = מזומן + אשראי בלבד (חייב במס). ההכנסה ללא מס נשמרת בנפרד (NoTax)."""
     rows = [r for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE, force=True)
@@ -1871,12 +1876,14 @@ def save_daily_total(day, cash, credit, note, delete=False, notax=None):
     if not delete:
         rows.append([day, (cash or 0) + (credit or 0), note, local_now().isoformat(timespec="seconds"),
                      "" if cash is None else cash, "" if credit is None else credit,
-                     "" if notax is None else notax])
+                     "" if notax is None else notax, "" if personal is None else personal])
     rows.sort(key=lambda r: r[0])
     if PRICES_SHEET_ID:
         ensure_tab(DAILY_TAB)
         svc = get_sheets_service().spreadsheets().values()
         svc.clear(spreadsheetId=PRICES_SHEET_ID, range=DAILY_SHEET_DATA_RANGE).execute()
+        svc.update(spreadsheetId=PRICES_SHEET_ID, range=f"{DAILY_TAB}!A1",
+                   valueInputOption="RAW", body={"values": [TAB_HEADERS[DAILY_TAB]]}).execute()
         if rows:
             svc.update(spreadsheetId=PRICES_SHEET_ID, range=f"{DAILY_TAB}!A2",
                        valueInputOption="RAW", body={"values": rows}).execute()
@@ -1925,17 +1932,19 @@ def daily_page():
         note = request.form.get("note", "").strip()
         clean = lambda k: request.form.get(k, "").strip().replace(",", "").replace("₪", "")
         raw_cash, raw_credit, raw_notax = clean("cash"), clean("credit"), clean("notax")
+        raw_personal = clean("personal")
         if request.form.get("delete"):
             save_daily_total(day, None, None, "", delete=True)
             flash("הסכום של היום נמחק.")
-        elif not raw_cash and not raw_credit and not raw_notax:
-            flash("הקלידו סכום: הכנסה ללא מס, מזומן או אשראי.")
+        elif not raw_cash and not raw_credit and not raw_notax and not raw_personal:
+            flash("הקלידו סכום: הכנסה ללא מס, מזומן, אשראי או הוצאות אישיות.")
         else:
             try:
                 cash = float(raw_cash) if raw_cash else None
                 credit = float(raw_credit) if raw_credit else None
                 notax = float(raw_notax) if raw_notax else None
-                save_daily_total(day, cash, credit, note, notax=notax)
+                personal = float(raw_personal) if raw_personal else None
+                save_daily_total(day, cash, credit, note, notax=notax, personal=personal)
                 flash("הסכום נשמר.")
             except ValueError:
                 flash("הסכום לא תקין. הקלידו מספר, למשל 1250.")
@@ -1954,9 +1963,12 @@ def daily_page():
     all_daily = load_daily_totals()
     # הכנסה ללא מס נספרת כהכנסה רגילה בסגירת היום (גם בהפרש מול היומן);
     # רק בחישובי המס (מסך הכספים) היא לא נכנסת
-    actual = all_daily
+    # ימים שנרשמו בהם רק הוצאות אישיות לא נחשבים כהכנסה שנרשמה
+    actual = {d: a for d, a in all_daily.items() if a["has_income"]}
     day_key = day.strftime("%Y-%m-%d")
-    entry = all_daily.get(day_key)
+    form_entry = all_daily.get(day_key)
+    entry = actual.get(day_key)
+    personal_of = lambda d: (all_daily.get(d) or {}).get("personal")
     cal_day = cal.get(day_key, {"amount": 0.0, "count": 0})
 
     # פירוט חודשי: כל יום שיש בו תורים או סכום שנרשם
@@ -1965,6 +1977,7 @@ def daily_page():
     m_cash = sum((actual[d]["cash"] or 0) for d in actual if d.startswith(month))
     m_notax = sum((a["notax"] or 0) for d, a in all_daily.items() if d.startswith(month))
     m_credit = sum((actual[d]["credit"] or 0) for d in actual if d.startswith(month))
+    m_personal = sum((a["personal"] or 0) for d, a in all_daily.items() if d.startswith(month))
     for d in month_days:
         c = cal.get(d, {"amount": 0.0, "count": 0})
         a = actual.get(d)
@@ -1976,6 +1989,9 @@ def daily_page():
                        "cal": c["amount"], "count": c["count"],
                        "actual": a["amount"] if a else None, "note": a["note"] if a else "",
                        "cash": a["cash"] if a else None, "credit": a["credit"] if a else None,
+                       "personal": personal_of(d),
+                       "cash_left": ((a["cash"] or 0) if a else 0) - (personal_of(d) or 0)
+                                    if ((a and a["cash"] is not None) or personal_of(d)) else None,
                        "diff": _diff(a["total"] if a else None, c["amount"])})
         m_cal += c["amount"]
         if a:
@@ -2003,6 +2019,7 @@ def daily_page():
                        "cash": sum((actual[d]["cash"] or 0) for d in days_with_actual) if days_with_actual else None,
                        "notax": sum((a["notax"] or 0) for d2, a in all_daily.items() if d2.startswith(key)) or None,
                        "credit": sum((actual[d]["credit"] or 0) for d in days_with_actual) if days_with_actual else None,
+                       "personal": sum((a["personal"] or 0) for d2, a in all_daily.items() if d2.startswith(key)) or None,
                        "diff": (a_sum - a_cal) if days_with_actual else None,
                        "net": sum(net_of_taxes(actual[d], shares.get(key, 0.0), vat_rate) for d in days_with_actual)
                               if days_with_actual else None})
@@ -2018,13 +2035,18 @@ def daily_page():
         notax_by_day={d: a["notax"] for d, a in all_daily.items() if a["notax"]},
         m_net=m_net, day_net=net_of_taxes(entry, shares.get(day_key[:7], 0.0), vat_rate),
         is_today=day == today, is_future=day > today,
-        cal_day=cal_day, entry=entry,
+        cal_day=cal_day, entry=entry, form_entry=form_entry,
+        day_personal=personal_of(day_key),
+        m_personal=m_personal, m_cash_left=m_cash - m_personal,
         day_diff=_diff(entry["total"] if entry else None, cal_day["amount"]),
         month=month, month_label=f"{HEB_MONTHS[int(month[5:]) - 1]} {month[:4]}",
         prev_month=prev_m, next_month=next_m,
         m_rows=m_rows, m_cal=m_cal, m_act=m_act, m_cash=m_cash, m_credit=m_credit, m_notax=m_notax, m_diff=(m_act - m_act_cal) if any(r["actual"] is not None for r in m_rows) else None,
         year=year, y_rows=y_rows, y_cal=y_cal, y_act=y_act,
-        y_cash=sum(r["cash"] or 0 for r in y_rows), y_credit=sum(r["credit"] or 0 for r in y_rows),
+        y_cash=sum(r["cash"] or 0 for r in y_rows),
+        y_personal=sum(r["personal"] or 0 for r in y_rows),
+        y_cash_left=sum(r["cash"] or 0 for r in y_rows) - sum(r["personal"] or 0 for r in y_rows),
+        y_credit=sum(r["credit"] or 0 for r in y_rows),
         y_notax=sum(r["notax"] or 0 for r in y_rows), y_net=sum(r["net"] or 0 for r in y_rows), y_diff=(y_act - y_act_cal) if any(r["actual"] is not None for r in y_rows) else None,
     )
 
