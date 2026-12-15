@@ -29,12 +29,20 @@
   .sum { display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 0 6px 10px; }
   .sum span { color: var(--muted); font-size: 13px; }
   .sum b { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap; }
-  .personal { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
-  .personal label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .personal label span { color: var(--muted); font-size: 13px; }
-  .personal input { padding: 12px; border-radius: 10px; font-size: 18px; width: 100%; }
   .cashleft-stat { background: var(--surface); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 14px; }
   .cashleft-stat b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .pbox { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .pbox .btn-ghost { align-self: flex-start; }
+  .phead { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 13px; }
+  .ptot b { color: var(--accent); font-size: 16px; font-variant-numeric: tabular-nums; }
+  #prows { display: flex; flex-direction: column; gap: 8px; }
+  .prow { display: grid; grid-template-columns: 1fr 130px auto; gap: 8px; align-items: center; }
+  .prow input { padding: 10px 12px; border-radius: 10px; font-size: 16px; width: 100%; min-width: 0; }
+  .prow input.amt { font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+  .pdel { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 10px; width: 40px; height: 40px; cursor: pointer; }
+  .pdel:hover { color: var(--danger); border-color: var(--danger); }
+  .plist { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+  .plist li { display: flex; justify-content: space-between; gap: 10px; border-top: 1px dashed var(--line); padding-top: 3px; }
   .pnote { color: var(--muted); font-size: 12px; font-weight: 400; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .tbl { overflow-x: auto; }
@@ -48,7 +56,7 @@
   .note-cell { color: var(--muted); font-size: 13px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   a.daylink { color: var(--ink); text-decoration: none; }
   a.daylink:hover { color: var(--accent); }
-  @media (max-width: 520px) { .stats { grid-template-columns: 1fr 1fr; } .pay { grid-template-columns: 1fr 1fr; } .pay label:first-child { grid-column: span 2; } .sum { grid-column: span 2; flex-direction: row; justify-content: center; gap: 10px; padding: 0; } .hide-sm { display: none; } th, td { padding: 8px 6px; font-size: 13px; } }
+  @media (max-width: 520px) { .prow { grid-template-columns: 1fr 90px auto; } .stats { grid-template-columns: 1fr 1fr; } .pay { grid-template-columns: 1fr 1fr; } .pay label:first-child { grid-column: span 2; } .sum { grid-column: span 2; flex-direction: row; justify-content: center; gap: 10px; padding: 0; } .hide-sm { display: none; } th, td { padding: 8px 6px; font-size: 13px; } }
 </style>
 {% endblock %}
 {% block body %}
@@ -78,7 +86,8 @@
     </div>
 
     {% if day_personal %}
-    <div class="cashleft-stat"><span class="muted">ללא מס {{ money(day_notax or 0) }} − הוצאות אישיות {{ money(day_personal) }} =</span><span>יתרה ללא מס</span><b>{{ money((day_notax or 0) - day_personal) }}</b>{% if form_entry.personal_note %}<span class="muted">· {{ form_entry.personal_note }}</span>{% endif %}</div>
+    <div class="cashleft-stat"><span class="muted">ללא מס {{ money(day_notax or 0) }} − הוצאות אישיות {{ money(day_personal) }} =</span><span>יתרה ללא מס</span><b>{{ money((day_notax or 0) - day_personal) }}</b>
+      {% if form_entry.personal_items %}<ul class="plist">{% for i in form_entry.personal_items %}<li><span>{{ i.desc or 'ללא תיאור' }}</span><span>{{ money(i.amount) }}</span></li>{% endfor %}</ul>{% endif %}</div>
     {% endif %}
 
     {% if is_future %}
@@ -99,14 +108,21 @@
                  value="{{ val(form_entry.credit) if form_entry else '' }}"></label>
         <div class="sum"><span>סה"כ</span><b id="sum">0₪</b></div>
       </div>
-      <div class="personal">
-        <label><span>🏠 הוצאות אישיות מהקופה (₪)</span>
-          <input id="personal" name="personal" class="amt" inputmode="decimal" autocomplete="off" placeholder="0"
-                 value="{{ val(form_entry.personal) if form_entry else '' }}"></label>
-        <div class="sum"><span>יתרה ללא מס</span><b id="cashleft">0₪</b></div>
+      <div class="pbox">
+        <div class="phead"><span>🏠 הוצאות אישיות מהקופה</span>
+          <span class="ptot">סה"כ <b id="personal_total">0₪</b> · יתרה ללא מס <b id="cashleft">0₪</b></span></div>
+        <div id="prows">
+          {% set p_items = (form_entry.personal_items if form_entry and form_entry.personal_items else []) %}
+          {% for i in (p_items or [{"desc": "", "amount": none}]) %}
+          <div class="prow">
+            <input name="p_desc" maxlength="100" autocomplete="off" placeholder="על מה? למשל דלק" value="{{ i.desc }}">
+            <input name="p_amount" class="amt" inputmode="decimal" autocomplete="off" placeholder="₪" value="{{ val(i.amount) }}">
+            <button type="button" class="pdel" title="מחיקת שורה" aria-label="מחיקת שורה">✕</button>
+          </div>
+          {% endfor %}
+        </div>
+        <button type="button" class="btn-ghost" id="padd">+ הוצאה נוספת</button>
       </div>
-      <label class="notef"><span>על מה ההוצאה האישית</span>
-        <input name="personal_note" maxlength="200" autocomplete="off" placeholder="למשל: דלק 100₪, סופר 50₪" value="{{ form_entry.personal_note if form_entry else '' }}"></label>
       <p class="muted" style="margin:0;font-size:13px">הוצאות אישיות לא יורדות מההכנסות ומהרווח. הן רק מראות כמה נשאר מההכנסה ללא מס (ללא מס פחות הוצאות אישיות).</p>
       {% if form_entry and form_entry.legacy %}
       <p class="muted" style="margin:0;font-size:13px">הסכום של היום הזה נרשם לפני הפיצול, והוא מוצג כמזומן. אפשר לחלק אותו ולשמור.</p>
@@ -196,10 +212,26 @@
   if (!cash || !credit) return;
   const n = (el) => parseFloat(String(el.value).replace(/[,₪\s]/g, "")) || 0;
   const upd = () => { sum.textContent = (n(cash) + n(credit) + (notax ? n(notax) : 0)).toLocaleString("he-IL", { maximumFractionDigits: 2 }) + "₪"; };
-  const personal = document.getElementById("personal"), left = document.getElementById("cashleft");
-  const updLeft = () => { if (left) left.textContent = ((notax ? n(notax) : 0) - (personal ? n(personal) : 0)).toLocaleString("he-IL", { maximumFractionDigits: 2 }) + "₪"; };
+  const left = document.getElementById("cashleft"), ptot = document.getElementById("personal_total");
+  const rows = document.getElementById("prows"), fmt = (v) => v.toLocaleString("he-IL", { maximumFractionDigits: 2 }) + "₪";
+  const updLeft = () => {
+    let p = 0; rows.querySelectorAll('input[name="p_amount"]').forEach((el) => { p += n(el); });
+    ptot.textContent = fmt(p); left.textContent = fmt((notax ? n(notax) : 0) - p);
+  };
+  document.getElementById("padd").addEventListener("click", () => {
+    const r = rows.querySelector(".prow").cloneNode(true);
+    r.querySelectorAll("input").forEach((el) => { el.value = ""; });
+    rows.appendChild(r); r.querySelector("input").focus(); updLeft();
+  });
+  rows.addEventListener("click", (e) => {
+    const b = e.target.closest(".pdel"); if (!b) return;
+    const r = b.closest(".prow");
+    if (rows.querySelectorAll(".prow").length > 1) r.remove(); else r.querySelectorAll("input").forEach((el) => { el.value = ""; });
+    updLeft();
+  });
+  rows.addEventListener("input", updLeft);
   cash.addEventListener("input", upd); credit.addEventListener("input", upd); if (notax) notax.addEventListener("input", upd); upd();
-  if (notax) notax.addEventListener("input", updLeft); if (personal) personal.addEventListener("input", updLeft); updLeft();
+  if (notax) notax.addEventListener("input", updLeft); updLeft();
 })();
 </script>
 {% endblock %}

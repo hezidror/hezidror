@@ -1862,14 +1862,27 @@ def load_daily_totals():
                      # יש סכום חייב במס שנרשם (לא רק הכנסה ללא מס) - רק אז היום נספר מול היומן
                      "has_tax": legacy or cash is not None or credit is not None,
                      "personal": personal,
-                     "personal_note": r[8] if len(r) > 8 else "",
+                     "personal_items": _personal_items(r[8] if len(r) > 8 else "", personal),
                      # יש הכנסה כלשהי שנרשמה (ולא רק הוצאות אישיות)
                      "has_income": legacy or cash is not None or credit is not None or notax is not None,
                      "total": amount + (notax or 0)}
     return out
 
 
-def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal=None, personal_note=""):
+def _personal_items(raw, total):
+    """פירוט ההוצאות האישיות: [{"desc", "amount"}]. נשמר כ-JSON בעמודה I;
+    שורות ישנות (טקסט חופשי עם סכום אחד) הופכות לפריט אחד."""
+    raw = (raw or "").strip()
+    if raw.startswith("["):
+        try:
+            return [{"desc": str(i.get("d", "")), "amount": float(i.get("a") or 0)}
+                    for i in json.loads(raw) if isinstance(i, dict)]
+        except (ValueError, TypeError):
+            pass
+    return [{"desc": raw, "amount": total}] if (raw or total) else []
+
+
+def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal=None, personal_items=None):
     """שומר/מעדכן את הסכום של יום אחד (הכנסה ללא מס, מזומן, אשראי), או מוחק אותו.
     Amount = מזומן + אשראי בלבד (חייב במס). ההכנסה ללא מס נשמרת בנפרד (NoTax)."""
     rows = [r for r in _read_tab_rows(_daily_rows_cache, DAILY_TAB, DAILY_SHEET_DATA_RANGE, force=True)
@@ -1877,7 +1890,9 @@ def save_daily_total(day, cash, credit, note, delete=False, notax=None, personal
     if not delete:
         rows.append([day, (cash or 0) + (credit or 0), note, local_now().isoformat(timespec="seconds"),
                      "" if cash is None else cash, "" if credit is None else credit,
-                     "" if notax is None else notax, "" if personal is None else personal, personal_note or ""])
+                     "" if notax is None else notax, "" if personal is None else personal,
+                     json.dumps([{"d": i["desc"], "a": i["amount"]} for i in (personal_items or [])],
+                                ensure_ascii=False) if personal_items else ""])
     rows.sort(key=lambda r: r[0])
     if PRICES_SHEET_ID:
         ensure_tab(DAILY_TAB)
@@ -1933,7 +1948,13 @@ def daily_page():
         note = request.form.get("note", "").strip()
         clean = lambda k: request.form.get(k, "").strip().replace(",", "").replace("₪", "")
         raw_cash, raw_credit, raw_notax = clean("cash"), clean("credit"), clean("notax")
-        raw_personal = clean("personal")
+        # הוצאות אישיות: כמה שורות (תיאור + סכום); הסכום הכולל נשמר בעמודה H
+        p_items = []
+        for desc, amt in zip(request.form.getlist("p_desc"), request.form.getlist("p_amount")):
+            desc, amt = desc.strip()[:100], amt.strip().replace(",", "").replace("₪", "")
+            if desc or amt:
+                p_items.append((desc, amt))
+        raw_personal = "x" if p_items else ""
         if request.form.get("delete"):
             save_daily_total(day, None, None, "", delete=True)
             flash("הסכום של היום נמחק.")
@@ -1944,9 +1965,9 @@ def daily_page():
                 cash = float(raw_cash) if raw_cash else None
                 credit = float(raw_credit) if raw_credit else None
                 notax = float(raw_notax) if raw_notax else None
-                personal = float(raw_personal) if raw_personal else None
-                save_daily_total(day, cash, credit, note, notax=notax, personal=personal,
-                                 personal_note=request.form.get("personal_note", "").strip()[:200])
+                items = [{"desc": d, "amount": float(a) if a else 0.0} for d, a in p_items]
+                personal = sum(i["amount"] for i in items) if items else None
+                save_daily_total(day, cash, credit, note, notax=notax, personal=personal, personal_items=items)
                 flash("הסכום נשמר.")
             except ValueError:
                 flash("הסכום לא תקין. הקלידו מספר, למשל 1250.")
@@ -1992,7 +2013,7 @@ def daily_page():
                        "actual": a["amount"] if a else None, "note": a["note"] if a else "",
                        "cash": a["cash"] if a else None, "credit": a["credit"] if a else None,
                        "personal": personal_of(d),
-                       "personal_note": (all_daily.get(d) or {}).get("personal_note", ""),
+                       "personal_note": ", ".join(i["desc"] for i in (all_daily.get(d) or {}).get("personal_items", []) if i["desc"]),
                        # יתרה ללא מס: ההכנסה ללא מס פחות ההוצאות האישיות
                        "cash_left": (nt or 0) - (personal_of(d) or 0) if (nt or personal_of(d)) else None,
                        "diff": _diff(a["total"] if a else None, c["amount"])})
