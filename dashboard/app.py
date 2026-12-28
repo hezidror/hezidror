@@ -323,6 +323,23 @@ def _log_request_start():
         print(f"[mem] {rss_mb()}MB before {request.method} {request.path}", flush=True)
 
 
+# גרסת האתר (Render ממלא את RENDER_GIT_COMMIT) - כדי לראות שהטלפון והמחשב על אותה גרסה
+APP_VERSION = (os.environ.get("RENDER_GIT_COMMIT") or "")[:7] or "local"
+
+
+@app.context_processor
+def _version_info():
+    return {"app_version": APP_VERSION, "sheet_connected": bool(PRICES_SHEET_ID)}
+
+
+@app.after_request
+def _no_stale_pages(response):
+    # דפי האפליקציה תמיד נטענים מחדש מהשרת (לא מעותק ישן בזיכרון של הטלפון)
+    if response.mimetype == "text/html":
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
+
 @app.after_request
 def _watch_memory(response):
     rss = rss_mb()

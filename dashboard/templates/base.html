@@ -112,6 +112,7 @@
     th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); }
     th { color: var(--muted); font-weight: 600; }
     .muted { color: var(--muted); }
+    .verline { text-align: center; color: var(--muted); font-size: 11px; padding: 10px 16px 18px; opacity: .8; }
     footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px; }
     @media (max-width: 600px) { header nav a { padding: 6px 10px; font-size: 14px; } }
   </style>
@@ -119,6 +120,9 @@
 </head>
 <body>
   {% block body %}{% endblock %}
+  {% if session.get("authed") %}
+  <div class="verline">גרסה <bdi dir="ltr">{{ app_version }}</bdi> · {% if sheet_connected %}✓ מחובר לגיליון{% else %}<b style="color:var(--danger)">⚠ לא מחובר לגיליון - הנתונים לא נשמרים!</b>{% endif %}</div>
+  {% endif %}
   {% if session.get("authed") %}
   <script src="{{ url_for('static', filename='live.js') }}" data-mode="{{ 'card' if request.endpoint == 'client_card' else 'app' }}"></script>
   {% endif %}
