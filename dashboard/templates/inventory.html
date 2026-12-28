@@ -52,7 +52,11 @@
   .item.hit { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
   #scanOv { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
   #scanOv[hidden] { display: none; }
-  #scanOv video { width: min(92vw, 480px); max-height: 60vh; border-radius: 14px; background: #000; object-fit: cover; }
+  #scanOv .vwrap { position: relative; width: min(92vw, 480px); }
+  #scanOv video { width: 100%; max-height: 55vh; border-radius: 14px; background: #000; object-fit: cover; display: block; }
+  #scanOv .aim { position: absolute; left: 10%; right: 10%; top: 35%; bottom: 35%; border: 3px solid var(--accent); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.25); pointer-events: none; }
+  #scanOv .ovbtns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  #scanOv .photo { cursor: pointer; }
   #scanOv p { color: #fff; margin: 0; text-align: center; }
   .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
   .acts form { display: flex; gap: 6px; align-items: end; margin: 0; }
@@ -97,6 +101,7 @@
     </nav>
     <div class="scanbar">
       <button type="button" class="btn-gold" id="scanBtn">📷 סריקת ברקוד</button>
+      <label class="btn-ghost" for="scanPhoto" style="cursor:pointer">📸 צילום ברקוד</label>
       <form method="get" class="scanman"><input type="hidden" name="kind" value="{{ kind }}">
         <input name="scan" inputmode="numeric" placeholder="או הקלדת ברקוד" aria-label="ברקוד"><button class="small" type="submit">חיפוש</button></form>
     </div>
@@ -239,57 +244,119 @@
 
 </div>
 <div id="scanOv" hidden role="dialog" aria-label="סריקת ברקוד">
-  <video id="scanVid" playsinline muted></video>
-  <p id="scanMsg">מכוונים את המצלמה לברקוד של המוצר</p>
-  <button type="button" class="btn-ghost" id="scanClose">ביטול</button>
+  <div class="vwrap"><video id="scanVid" playsinline muted autoplay></video><i class="aim"></i></div>
+  <p id="scanMsg">מכוונים את הברקוד לתוך המסגרת, במרחק של כ-15 ס"מ</p>
+  <div class="ovbtns">
+    <label class="btn-gold photo">📸 צילום הברקוד<input type="file" id="scanPhoto" accept="image/*" capture="environment" hidden></label>
+    <button type="button" class="btn-ghost" id="scanClose">ביטול</button>
+  </div>
 </div>
 <script>
 (function () {
   const btn = document.getElementById("scanBtn"); if (!btn) return;
   const ov = document.getElementById("scanOv"), vid = document.getElementById("scanVid"), msg = document.getElementById("scanMsg");
   const kind = {{ kind|tojson }};
-  let stream = null, timer = null, zx = null, done = false;
+  const WANT = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"];
+  let stream = null, timer = null, zx = null, done = false, detector = undefined, reader = null;
+  const say = (t) => { msg.textContent = t; };
   function stop() {
     if (timer) clearInterval(timer); timer = null;
     if (zx) { try { zx.stop(); } catch (e) {} zx = null; }
     if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
-    ov.hidden = true;
+    vid.srcObject = null; ov.hidden = true;
   }
   function found(code) {
+    code = String(code || "").trim();
     if (done || !code) return; done = true;
     if (navigator.vibrate) navigator.vibrate(80);
-    msg.textContent = "נמצא: " + code; stop();
+    say("נמצא: " + code); stop();
     const u = new URL(location.href); u.search = "";
     u.searchParams.set("scan", code); if (kind) u.searchParams.set("kind", kind);
     location.href = u.toString();
+  }
+  // זיהוי מובנה של הדפדפן (אנדרואיד) - רק אם הוא באמת תומך בברקודים של מוצרים
+  async function getDetector() {
+    if (detector !== undefined) return detector;
+    detector = null;
+    try {
+      if ("BarcodeDetector" in window) {
+        const sup = await BarcodeDetector.getSupportedFormats();
+        const fm = WANT.filter(f => sup.includes(f));
+        if (fm.includes("ean_13")) detector = new BarcodeDetector({ formats: fm });
+      }
+    } catch (e) { detector = null; }
+    return detector;
   }
   function loadZXing() {
     return new Promise((ok, bad) => {
       if (window.ZXingBrowser) return ok();
       const s = document.createElement("script");
       s.src = "https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js";
-      s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+      s.onload = ok; s.onerror = () => bad(new Error("zxing"));
+      document.head.appendChild(s);
     });
   }
-  btn.addEventListener("click", async () => {
-    done = false; ov.hidden = false; msg.textContent = "מכוונים את המצלמה לברקוד של המוצר";
-    try {
-      if ("BarcodeDetector" in window) {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-        vid.srcObject = stream; await vid.play();
-        const det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code"] });
-        timer = setInterval(async () => {
-          try { const r = await det.detect(vid); if (r.length) found(r[0].rawValue); } catch (e) {}
-        }, 250);
-      } else {
-        await loadZXing();
-        const reader = new ZXingBrowser.BrowserMultiFormatReader();
-        zx = await reader.decodeFromConstraints({ video: { facingMode: "environment" } }, vid,
-          (res) => { if (res) found(res.getText()); });
-      }
-    } catch (e) {
-      msg.textContent = "לא הצלחתי לפתוח את המצלמה. צריך לאשר גישה למצלמה בדפדפן, או להקליד את הברקוד בשדה.";
+  async function getReader() {
+    if (reader) return reader;
+    await loadZXing();
+    reader = new ZXingBrowser.BrowserMultiFormatOneDReader();
+    return reader;
+  }
+  const constraints = { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
+  async function startLive() {
+    const det = await getDetector();
+    if (det) {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const tr = stream.getVideoTracks()[0];
+      try { await tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch (e) {}
+      vid.srcObject = stream; await vid.play();
+      timer = setInterval(async () => {
+        if (vid.readyState < 2) return;
+        try { const r = await det.detect(vid); if (r.length) found(r[0].rawValue); } catch (e) {}
+      }, 200);
+    } else {
+      const rd = await getReader();
+      zx = await rd.decodeFromConstraints(constraints, vid, (res) => { if (res) found(res.getText()); });
     }
+  }
+  btn.addEventListener("click", async () => {
+    done = false; ov.hidden = false; say("מכוונים את הברקוד לתוך המסגרת, במרחק של כ-15 ס\"מ");
+    try { await startLive(); }
+    catch (e) {
+      say(e && e.name === "NotAllowedError"
+        ? "אין גישה למצלמה. צריך לאשר מצלמה בהגדרות הדפדפן לאתר הזה. בינתיים אפשר ללחוץ 📸 צילום הברקוד."
+        : "המצלמה החיה לא נפתחה. אפשר ללחוץ 📸 צילום הברקוד, או להקליד את המספר.");
+    }
+  });
+  // גיבוי: מצלמים תמונה של הברקוד, והזיהוי נעשה על התמונה (חדה יותר, עובד גם באייפון)
+  async function decodeImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const det = await getDetector();
+      if (det) { const r = await det.detect(img); if (r.length) return r[0].rawValue; }
+      const rd = await getReader();
+      const max = 1600, sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      for (const rot of [0, 90]) {
+        const c = document.createElement("canvas"), w = img.naturalWidth * sc, h = img.naturalHeight * sc;
+        c.width = rot ? h : w; c.height = rot ? w : h;
+        const g = c.getContext("2d");
+        if (rot) { g.translate(c.width / 2, c.height / 2); g.rotate(Math.PI / 2); g.drawImage(img, -w / 2, -h / 2, w, h); }
+        else g.drawImage(img, 0, 0, w, h);
+        try { return rd.decodeFromCanvas(c).getText(); } catch (e) {}
+      }
+      return null;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  document.getElementById("scanPhoto").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    ov.hidden = false; say("מזהה את הברקוד בתמונה...");
+    try {
+      const code = await decodeImage(f);
+      if (code) { done = false; found(code); }
+      else say("לא זוהה ברקוד בתמונה. מצלמים שוב מקרוב, ישר מול הפסים, עם אור טוב.");
+    } catch (err) { say("לא הצלחתי לקרוא את התמונה. אפשר להקליד את המספר שמתחת לברקוד."); }
   });
   document.getElementById("scanClose").addEventListener("click", stop);
   const hit = document.querySelector(".item.hit");
