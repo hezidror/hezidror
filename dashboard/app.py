@@ -313,7 +313,7 @@ def rss_mb():
     return 0
 
 
-_QUIET_PATHS = ("/api/latest-checkin", "/static/", "/sw.js", "/manifest.webmanifest")
+_QUIET_PATHS = ("/api/latest-checkin", "/api/inventory/last-scan", "/static/", "/sw.js", "/manifest.webmanifest")
 
 
 @app.before_request
@@ -2846,6 +2846,9 @@ def inventory_page():
     scan_new = None
     if scan:
         hit = next((it for it in every if it["barcode"] == scan), None)
+        if request.args.get("from") != "remote":
+            # סריקה בטלפון מופיעה מיד גם במחשב (שבודק את /api/inventory/last-scan)
+            record_scan(scan, request.cookies.get("dev", ""), hit)
         if hit:
             return redirect(url_for("inventory_page", kind=kind_of(hit) or None,
                                     company=None if kind_of(hit) == "products" else (hit["company"] or "ללא חברה"),
@@ -2891,7 +2894,41 @@ def inventory_page():
                            groups=groups, scan_hit=scan_hit,
                            reg_count=sum(1 for it in every if kind_of(it) == ""),
                            low_count=sum(1 for it in items if it["low"]),
-                           scan_new=scan_new, open_id=request.args.get("open", ""))
+                           scan_new=scan_new, open_id=request.args.get("open", ""), scan_seq=_last_scan["seq"])
+
+
+# הסריקה האחרונה (בזיכרון השרת): מכשיר אחד סורק, מכשיר אחר פותח אותה וממשיך למלא
+_last_scan = {"seq": 0, "rev": 0, "code": "", "dev": "", "url": "", "label": "", "name": "", "company": "", "at": ""}
+
+
+def record_scan(code, dev, hit=None):
+    if hit:
+        url = url_for("inventory_page", kind="products" if hit["kind"] in INVENTORY_EXTRA_KINDS or hit["material"] == "שמפו" else None,
+                      company=None if hit["kind"] in INVENTORY_EXTRA_KINDS else (hit["company"] or "ללא חברה"),
+                      open=hit["id"], scanned=1)
+        label = " ".join(x for x in (hit["material"], hit["type"], hit["company"]) if x)
+    else:
+        url = url_for("inventory_page", kind="products", scan=code)
+        label = "מוצר חדש"
+    _last_scan.update(seq=_last_scan["seq"] + 1, rev=0, code=code, dev=dev[:40], url=url, label=label,
+                      name="", company="", at=local_now().strftime("%H:%M"))
+
+
+@app.route("/api/inventory/last-scan")
+@login_required
+def api_last_scan():
+    return jsonify(_last_scan)
+
+
+@app.route("/api/inventory/scan-draft", methods=["POST"])
+@login_required
+def api_scan_draft():
+    """מה שמקלידים (או קוראים מהתווית) בטלפון לברקוד החדש - עובר למחשב."""
+    d = request.get_json(silent=True) or {}
+    if norm_barcode(d.get("code")) == _last_scan["code"] and _last_scan["code"]:
+        _last_scan.update(name=str(d.get("name", ""))[:100], company=str(d.get("company", ""))[:60],
+                          rev=_last_scan["rev"] + 1, draft_dev=str(d.get("dev", ""))[:40])
+    return jsonify(ok=True)
 
 
 @app.route("/app/inventory/summary")

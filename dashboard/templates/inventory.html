@@ -44,6 +44,10 @@
   .hitform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   .hitform input { width: 90px; padding: 10px; border-radius: 10px; font-size: 16px; text-align: center; }
   .sp { color: var(--accent); }
+  .scanlive { position: fixed; left: 0; right: 0; top: 0; z-index: 60; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 16px; background: var(--gold-grad, #e8bb5a); color: var(--on-accent, #1a1209); font-weight: 800; box-shadow: 0 4px 20px rgba(0,0,0,.4); }
+  .scanlive[hidden] { display: none; }
+  .scanlive a { background: #1a1209; color: #fff; padding: 8px 14px; border-radius: 10px; text-decoration: none; }
+  .scanlive button { background: none; border: 0; font-size: 18px; cursor: pointer; color: inherit; }
   .namef { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; }
   .namef .nlab { font-size: 13px; color: var(--muted); }
   .namerow { display: flex; gap: 6px; }
@@ -382,6 +386,59 @@
   const upd = () => { sp.hidden = sel.value !== "sale"; };
   sel.addEventListener("change", upd); upd();
 })();
+// סנכרון סריקות בין מכשירים: סורקים בטלפון - המוצר נפתח מיד גם במחשב, וממשיכים למלא שם
+(function () {
+  let dev = "";
+  try { dev = localStorage.getItem("hezi-dev") || ""; if (!dev) { dev = Math.random().toString(36).slice(2, 12); localStorage.setItem("hezi-dev", dev); } } catch (e) {}
+  if (!dev) dev = "x" + Math.random().toString(36).slice(2, 10);
+  document.cookie = "dev=" + dev + "; path=/; max-age=31536000; SameSite=Lax";
+  let seen = {{ scan_seq|tojson }}, rev = -1, typed = false;
+  const myCode = {{ (scan_new.code if scan_new else '')|tojson }};
+  const add = document.querySelector("form.add");
+  const nameEl = add && add.querySelector('[name="material"]'), coEl = add && add.querySelector('[name="company"]');
+  const edited = new Set();
+  if (add) add.addEventListener("input", (e) => { if (e.isTrusted) { typed = true; delete e.target.dataset.remote; if (e.target.name) edited.add(e.target.name); } });
+  // הטופס של הברקוד החדש: מה שנכתב כאן נשלח למכשיר השני
+  if (myCode && add) {
+    let t = null;
+    add.addEventListener("input", (e) => {
+      if (!["material", "company"].includes(e.target.name) || e.target.dataset.remote === "1") return;
+      clearTimeout(t);
+      t = setTimeout(() => fetch("{{ url_for('api_scan_draft') }}", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: myCode, dev, name: nameEl ? nameEl.value : "", company: coEl ? coEl.value : "" }) }).catch(() => {}), 700);
+    });
+  }
+  const bar = document.createElement("div"); bar.className = "scanlive"; bar.hidden = true; document.body.appendChild(bar);
+  function showBar(d) {
+    bar.innerHTML = ""; const t = document.createElement("span");
+    t.textContent = "📷 נסרק במכשיר אחר (" + d.at + "): " + (d.label || d.code);
+    const a = document.createElement("a"); a.href = d.url + (d.url.includes("?") ? "&" : "?") + "from=remote"; a.textContent = "למלא כאן";
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "✕"; x.onclick = () => { bar.hidden = true; };
+    bar.append(t, a, x); bar.hidden = false;
+  }
+  async function poll() {
+    if (document.hidden) return;
+    try {
+      const d = await (await fetch("{{ url_for('api_last_scan') }}", { cache: "no-store" })).json();
+      if (d.seq > seen) {
+        seen = d.seq;
+        if (d.dev && d.dev !== dev) {
+          if (!typed && d.code !== myCode) { location.href = d.url + (d.url.includes("?") ? "&" : "?") + "from=remote"; return; }
+          if (d.code !== myCode) showBar(d);
+        }
+      }
+      // אותו ברקוד פתוח כאן: השם והחברה שנכתבו בטלפון נכנסים לטופס (אם לא שונו כאן)
+      if (myCode && d.code === myCode && d.rev > rev) {
+        rev = d.rev;
+        if (d.draft_dev && d.draft_dev !== dev) {
+          if (nameEl && d.name && !edited.has("material")) { nameEl.value = d.name; nameEl.dataset.remote = "1"; }
+          if (coEl && d.company && !edited.has("company")) { coEl.value = d.company; coEl.dataset.remote = "1"; }
+        }
+      }
+    } catch (e) {}
+  }
+  setInterval(poll, 3000);
+})();
 // צילום התווית: קריאת הטקסט מהתמונה (בטלפון עצמו, בלי לשלוח לשום מקום) והצעת שם המוצר
 (function () {
   const inp = document.getElementById("labelPhoto"); if (!inp) return;
@@ -433,17 +490,18 @@
       const c = candidates(runs);
       if (!c.length) { say("לא הצלחתי לקרוא טקסט. מצלמים שוב מקרוב, ישר מול השם, עם אור טוב."); return; }
       say("לוחצים על השם הנכון (אפשר כמה - הם מתחברים). על ⇢ חברה כדי למלא את החברה.");
-      if (!name.value.trim()) name.value = c[0];
+      const sync = (el) => el.dispatchEvent(new Event("input", { bubbles: true }));
+      if (!name.value.trim()) { name.value = c[0]; sync(name); }
       c.forEach(t => {
         const b = document.createElement("button"); b.type = "button"; b.textContent = t;
         b.addEventListener("click", () => {
           name.value = name.dataset.ocr === "1" && name.value.trim() && !name.value.includes(t) ? name.value.trim() + " " + t : t;
-          name.dataset.ocr = "1";
+          name.dataset.ocr = "1"; sync(name);
         });
         chips.appendChild(b);
         if (company) {
           const co = document.createElement("button"); co.type = "button"; co.className = "co"; co.textContent = "⇢ חברה";
-          co.title = "למלא את החברה: " + t; co.addEventListener("click", () => { company.value = t; });
+          co.title = "למלא את החברה: " + t; co.addEventListener("click", () => { company.value = t; sync(company); });
           chips.appendChild(co);
         }
       });
