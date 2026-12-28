@@ -36,6 +36,18 @@
   .bar i { display: block; height: 100%; background: var(--gold-grad); }
   .item.low .bar i { background: var(--danger); }
   .body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .scanbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .scanman { display: flex; gap: 6px; margin: 0; flex: 1 1 200px; }
+  .scanman input { flex: 1; min-width: 0; padding: 10px; border-radius: 10px; }
+  .scannew { border: 1px solid var(--accent); }
+  .attach { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
+  .attach label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); flex: 1 1 220px; }
+  .attach select { padding: 10px; border-radius: 10px; }
+  .item.hit { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  #scanOv { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
+  #scanOv[hidden] { display: none; }
+  #scanOv video { width: min(92vw, 480px); max-height: 60vh; border-radius: 14px; background: #000; object-fit: cover; }
+  #scanOv p { color: #fff; margin: 0; text-align: center; }
   .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
   .acts form { display: flex; gap: 6px; align-items: end; margin: 0; }
   .acts label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
@@ -79,6 +91,11 @@
       <a href="{{ url_for('inventory_page', kind='sale') }}" class="{{ 'on' if kind == 'sale' else '' }}">🛍️ מוצרים למכירה <small>{{ extra_counts.sale }}</small></a>
       <a href="{{ url_for('inventory_page', kind='salon') }}" class="{{ 'on' if kind == 'salon' else '' }}">🧺 שימוש המספרה <small>{{ extra_counts.salon }}</small></a>
     </nav>
+    <div class="scanbar">
+      <button type="button" class="btn-gold" id="scanBtn">📷 סריקת ברקוד</button>
+      <form method="get" class="scanman"><input type="hidden" name="kind" value="{{ kind }}">
+        <input name="scan" inputmode="numeric" placeholder="או הקלדת ברקוד" aria-label="ברקוד"><button class="small" type="submit">חיפוש</button></form>
+    </div>
     {% if tabs %}
     <nav class="ctabs" aria-label="חברות">
       {% for t in tabs %}
@@ -87,6 +104,19 @@
     </nav>
     {% endif %}
   </section>
+
+  {% if scan_new %}
+  <section class="sec scannew">
+    <h2>📷 ברקוד חדש: <bdi dir="ltr">{{ scan_new.code }}</bdi></h2>
+    {% if scan_new.guess %}<p class="note">נמצא במאגר: <b>{{ scan_new.guess.name }}</b>{% if scan_new.guess.brand %} · {{ scan_new.guess.brand }}{% endif %}. מילאתי את הפרטים בטופס למטה - בדקו ושמרו.</p>
+    {% else %}<p class="note">המוצר עוד לא במלאי. ממלאים את הפרטים פעם אחת בטופס למטה, ומהפעם הבאה הסריקה תפתח אותו ישר.</p>{% endif %}
+    {% if scan_new.choices %}
+    <form method="post" class="attach"><input type="hidden" name="action" value="barcode"><input type="hidden" name="open" value="1"><input type="hidden" name="barcode" value="{{ scan_new.code }}">
+      <label>או לשייך את הברקוד לפריט שכבר במלאי<select name="id">{% for x in scan_new.choices %}<option value="{{ x.id }}">{{ x.label }}</option>{% endfor %}</select></label>
+      <button class="small" type="submit">שיוך</button></form>
+    {% endif %}
+  </section>
+  {% endif %}
 
   <section class="sec">
     <h2>{{ {'noammonia': 'הוספת צבע ללא אמוניה', 'rinse': 'הוספת שטיפה', 'straight': 'הוספת החלקה', 'shampoo': 'הוספת שמפו', 'sale': 'הוספת מוצר למכירה', 'salon': 'הוספת פריט לשימוש המספרה'}.get(kind, 'הוספת פריט למלאי') }}</h2>
@@ -97,10 +127,10 @@
       {% if kind == 'straight' %}<input type="hidden" name="material" value="החלקה">
       {% elif kind == 'rinse' %}<input type="hidden" name="material" value="שטיפה">
       {% elif kind == 'shampoo' %}<label>חומר<input name="material" value="שמפו" required></label>
-      {% elif kind == 'sale' %}<label>שם המוצר<input name="material" placeholder="למשל שמפו, מסכה, ספריי" required></label>
-      {% elif kind == 'salon' %}<label>פריט<input name="material" placeholder="למשל שמפו, מרכך, כפפות, נייר כסף" required></label>
+      {% elif kind == 'sale' %}<label>שם המוצר<input name="material" placeholder="למשל שמפו, מסכה, ספריי" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required></label>
+      {% elif kind == 'salon' %}<label>פריט<input name="material" placeholder="למשל שמפו, מרכך, כפפות, נייר כסף" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required></label>
       {% else %}<label>חומר<input name="material" list="mats" value="{{ 'צבע' if kind else '' }}" required></label>{% endif %}
-      <label>חברה<input name="company" value="{{ company if company and company != 'ללא חברה' else '' }}"></label>
+      <label>חברה<input name="company" value="{{ scan_new.guess.brand if scan_new and scan_new.guess and scan_new.guess.brand else (company if company and company != 'ללא חברה' else '') }}"></label>
       {% if kind == 'noammonia' %}<input type="hidden" name="type" value="ללא אמוניה">
       {% elif kind == 'rinse' %}<label>סוג (רשות)<input name="type" placeholder="למשל טונר, גלוס"></label>
       {% elif kind == 'straight' %}<label>סוג ההחלקה<input name="type" placeholder="למשל ברזילאית, קרטין, אורגנית"></label>
@@ -110,10 +140,11 @@
       {% if kind not in ['straight', 'shampoo', 'sale', 'salon'] %}<label>מספר צבע<input name="number"></label>{% endif %}
       <label>{{ 'כמות יחידות' if by_units else 'כמות אריזות שלמות' }}<input name="units" inputmode="decimal"></label>
       {% if not by_units %}<label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>{% endif %}
-      <label>{{ 'גודל (רשות)' if by_units else 'גודל אריזה' }}<input name="size" inputmode="decimal"{% if by_units %} placeholder="למשל 300 מ&quot;ל"{% else %} required{% endif %}></label>
-      <label>יחידה<select name="unit">{% for u in units %}<option{% if by_units and u == 'מ"ל' %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+      <label>{{ 'גודל (רשות)' if by_units else 'גודל אריזה' }}<input name="size" inputmode="decimal" value="{{ scan_new.guess.size if scan_new and scan_new.guess else '' }}"{% if by_units %} placeholder="למשל 300 מ&quot;ל"{% else %} required{% endif %}></label>
+      <label>יחידה<select name="unit">{% for u in units %}<option{% if (scan_new and scan_new.guess and scan_new.guess.size and u == scan_new.guess.unit) or (not (scan_new and scan_new.guess and scan_new.guess.size) and by_units and u == 'מ"ל') %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
       <label>{{ 'מחיר קנייה ליחידה ₪ (רשות)' if by_units else 'מחיר לאריזה ₪ (רשות)' }}<input name="pack_price" inputmode="decimal"></label>
       <label>התראה מתחת ל (רשות)<input name="min" inputmode="decimal"></label>
+      {% if scan_new or kind in ['shampoo', 'sale', 'salon'] %}<label>ברקוד (רשות)<input name="barcode" inputmode="numeric" value="{{ scan_new.code if scan_new else '' }}"></label>{% endif %}
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <details class="help"><summary>הסבר על השדות</summary>
@@ -134,11 +165,11 @@
     <div class="items" id="items">
       {% for it in items %}
       {% set pct = (it.left / it.units * 100) if it.units else 0 %}
-      <details class="item{{ ' low' if it.low else '' }}" data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number)|lower }}">
+      <details class="item{{ ' low' if it.low else '' }}{{ ' hit' if it.id == open_id else '' }}" id="it-{{ it.id }}"{{ ' open' if it.id == open_id else '' }} data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number ~ ' ' ~ it.barcode)|lower }}">
         <summary>
           <span class="name">{{ it.material }}{% if it.type %} {{ it.type }}{% endif %}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
           <span class="left"><b>{{ qty(it.left) }}</b><small>{{ 'יחידות' if it.unit == 'יחידה' or kind in ['sale', 'salon'] else 'אריזות' }}</small></span>
-          <span class="sub">{% if it.unit != 'יחידה' %}אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · {% endif %}נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} {% if it.unit != 'יחידה' and kind not in ['sale', 'salon'] %} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% endif %}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ {{ 'ליחידה' if it.unit == 'יחידה' else 'לאריזה' }}{% endif %}</span>
+          <span class="sub">{% if it.unit != 'יחידה' %}אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · {% endif %}נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} {% if it.unit != 'יחידה' and kind not in ['sale', 'salon'] %} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% endif %}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ {{ 'ליחידה' if it.unit == 'יחידה' else 'לאריזה' }}{% endif %}{% if it.barcode %} · 📷{% endif %}</span>
           <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
         </summary>
         <div class="body">
@@ -158,6 +189,8 @@
               {% if kind not in ['sale', 'salon'] %}<label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label>{% endif %}<button class="small" type="submit">✔ עדכון</button></form>
             <form method="post"><input type="hidden" name="action" value="price"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>{{ 'מחיר ליחידה ₪' if kind in ['sale', 'salon'] else 'מחיר לאריזה ₪' }}<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label><button class="small" type="submit">💾</button></form>
+            <form method="post"><input type="hidden" name="action" value="barcode"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
+              <label>ברקוד<input name="barcode" inputmode="numeric" value="{{ it.barcode }}" style="width:140px"></label><button class="small" type="submit">💾</button></form>
             <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <button class="small danger" type="submit" onclick="return confirmDel(this)">מחיקה</button></form>
           </div>
@@ -177,7 +210,63 @@
   </section>
 
 </div>
+<div id="scanOv" hidden role="dialog" aria-label="סריקת ברקוד">
+  <video id="scanVid" playsinline muted></video>
+  <p id="scanMsg">מכוונים את המצלמה לברקוד של המוצר</p>
+  <button type="button" class="btn-ghost" id="scanClose">ביטול</button>
+</div>
 <script>
+(function () {
+  const btn = document.getElementById("scanBtn"); if (!btn) return;
+  const ov = document.getElementById("scanOv"), vid = document.getElementById("scanVid"), msg = document.getElementById("scanMsg");
+  const kind = {{ kind|tojson }};
+  let stream = null, timer = null, zx = null, done = false;
+  function stop() {
+    if (timer) clearInterval(timer); timer = null;
+    if (zx) { try { zx.stop(); } catch (e) {} zx = null; }
+    if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
+    ov.hidden = true;
+  }
+  function found(code) {
+    if (done || !code) return; done = true;
+    if (navigator.vibrate) navigator.vibrate(80);
+    msg.textContent = "נמצא: " + code; stop();
+    const u = new URL(location.href); u.search = "";
+    u.searchParams.set("scan", code); if (kind) u.searchParams.set("kind", kind);
+    location.href = u.toString();
+  }
+  function loadZXing() {
+    return new Promise((ok, bad) => {
+      if (window.ZXingBrowser) return ok();
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js";
+      s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+    });
+  }
+  btn.addEventListener("click", async () => {
+    done = false; ov.hidden = false; msg.textContent = "מכוונים את המצלמה לברקוד של המוצר";
+    try {
+      if ("BarcodeDetector" in window) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        vid.srcObject = stream; await vid.play();
+        const det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code"] });
+        timer = setInterval(async () => {
+          try { const r = await det.detect(vid); if (r.length) found(r[0].rawValue); } catch (e) {}
+        }, 250);
+      } else {
+        await loadZXing();
+        const reader = new ZXingBrowser.BrowserMultiFormatReader();
+        zx = await reader.decodeFromConstraints({ video: { facingMode: "environment" } }, vid,
+          (res) => { if (res) found(res.getText()); });
+      }
+    } catch (e) {
+      msg.textContent = "לא הצלחתי לפתוח את המצלמה. צריך לאשר גישה למצלמה בדפדפן, או להקליד את הברקוד בשדה.";
+    }
+  });
+  document.getElementById("scanClose").addEventListener("click", stop);
+  const hit = document.querySelector(".item.hit");
+  if (hit) { hit.scrollIntoView({ block: "center" }); const t = hit.querySelector('form input[name="units"]'); if (t) t.focus({ preventScroll: true }); }
+})();
 function confirmDel(btn) {
   if (btn.dataset.armed) return true;
   btn.dataset.armed = "1"; const t = btn.textContent; btn.textContent = "לאשר?";

@@ -72,7 +72,7 @@ MATERIALS_TAB = "Materials"
 MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 # מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
 INVENTORY_TAB = "Inventory"
-INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:M1000"
+INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:N1000"
 # שינויי מחיר: מחיר ישן נשאר לביקורים שלפני רגע השינוי
 PRICE_HISTORY_TAB = "PriceHistory"
 PRICE_HISTORY_DATA_RANGE = "PriceHistory!A2:D2000"
@@ -90,7 +90,7 @@ TAB_HEADERS = {
     TAX_SETTINGS_TAB: ["Key", "Value"],
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
     INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
-                    "UsedAtCount", "PackPrice", "Type", "Kind"],
+                    "UsedAtCount", "PackPrice", "Type", "Kind", "Barcode"],
     PRICE_HISTORY_TAB: ["Treatment", "OldPrice", "NewPrice", "ChangedAt"],
 }
 
@@ -2486,6 +2486,33 @@ def color_sort_key(number):
     return (0 if is_base else 1, level, tone, text)
 
 
+def norm_barcode(v):
+    """ברקוד: רק ספרות ואותיות, בלי רווחים (כמו שהסורק מחזיר)."""
+    return re.sub(r"[^0-9A-Za-z]", "", str(v or ""))
+
+
+def lookup_barcode(code):
+    """ניחוש שם מוצר לפי ברקוד ממאגר פתוח (Open Beauty Facts). אם אין - None."""
+    if not re.fullmatch(r"\d{8,14}", code or ""):
+        return None
+    try:
+        req = urllib.request.Request(f"https://world.openbeautyfacts.org/api/v2/product/{code}.json",
+                                     headers={"User-Agent": "salon-inventory/1.0"})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        p = data.get("product") or {}
+        name = (p.get("product_name_he") or p.get("product_name") or "").strip()
+        if not name:
+            return None
+        size = re.match(r"\s*([\d.,]+)\s*(ml|מ\"ל|g|גרם|l|ליטר)?", p.get("quantity") or "", re.I)
+        unit = {"ml": 'מ"ל', 'מ"ל': 'מ"ל', "g": "גרם", "גרם": "גרם", "l": "ליטר", "ליטר": "ליטר"}.get(
+            (size.group(2) or "").lower(), 'מ"ל') if size else 'מ"ל'
+        return {"name": name, "brand": (p.get("brands") or "").split(",")[0].strip(),
+                "size": size.group(1).replace(",", ".") if size else "", "unit": unit}
+    except Exception:
+        return None
+
+
 def inv_key(material, company, number, itype, kind=""):
     """זהות של פריט במלאי, סלחנית: בלי רווחים/אותיות גדולות בחברה, מספר צבע
     בלי / . -, ו"רגיל" = בלי סוג. אותו מפתח = אותו פריט (שורה אחת)."""
@@ -2538,7 +2565,7 @@ def merge_duplicate_rows(rows, status):
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
-        r = list(r) + [""] * (13 - len(r))
+        r = list(r) + [""] * (14 - len(r))
         units, size = _num(r[4]), _num(r[5])
         if not r[0] or not r[1] or units is None or not size:
             continue
@@ -2551,7 +2578,8 @@ def load_inventory():
                     # מחיר לאריזה (רשות) - לשווי המלאי ולעלות החומרים בכרטסת
                     "pack_price": _num(r[10]),
                     "type": (r[11] or "").strip(),
-                    "kind": (r[12] or "").strip()})
+                    "kind": (r[12] or "").strip(),
+                    "barcode": norm_barcode(r[13])})
     return out
 
 
@@ -2619,7 +2647,7 @@ def inventory_page():
     if request.method == "POST":
         f = request.form
         action = f.get("action")
-        rows = [list(r) + [""] * (13 - len(r)) for r in
+        rows = [list(r) + [""] * (14 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
         go_tab = f.get("tab", "")
@@ -2640,6 +2668,15 @@ def inventory_page():
                 if r[0] == f.get("id"):
                     r[10] = "" if price is None else price
             flash("המחיר עודכן.")
+        elif action == "barcode":
+            # שיוך ברקוד לפריט (ברקוד אחד שייך לפריט אחד בלבד)
+            code = norm_barcode(f.get("barcode"))
+            for r in rows:
+                if r[0] == f.get("id"):
+                    r[13] = code
+                elif code and norm_barcode(r[13]) == code:
+                    r[13] = ""
+            flash("הברקוד נשמר לפריט." if code else "הברקוד הוסר מהפריט.")
         elif action == "take":
             # הורדה ידנית: נמכר, או נלקח לשימוש המספרה
             n = _money(f.get("units"))
@@ -2705,6 +2742,7 @@ def inventory_page():
             if not material or units is None or not size or units < 0 or size <= 0:
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
                 return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
+            barcode = norm_barcode(f.get("barcode"))
             key = inv_key(material, company, number, itype, new_kind)
             same = lambda r: inv_key(r[1], r[2], r[3], r[11], r[12]) == key
             existing = next((r for r in rows if same(r)), None)
@@ -2722,12 +2760,14 @@ def inventory_page():
                 if min_units is not None:
                     existing[8] = min_units
                 touched = existing[0]
+                if barcode:
+                    existing[13] = barcode
                 flash(f"המספר {number or material} כבר במלאי - הכמות נוספה לקיים.")
             else:
                 touched = uuid.uuid4().hex[:10]
                 rows.append([touched, material, company, number, units, size, unit, today,
                              "" if min_units is None else min_units, "",
-                             "" if pack_price is None else pack_price, itype, new_kind])
+                             "" if pack_price is None else pack_price, itype, new_kind, barcode])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         reset = set(merged_ids) | ({touched} if touched else set())
@@ -2738,7 +2778,10 @@ def inventory_page():
                 if r[0] in reset:
                     r[9] = round(used.get(r[0], 0.0), 3)
             _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
-        return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", "")))
+        if action == "barcode" and f.get("open"):
+            return redirect(url_for("inventory_page", scan=norm_barcode(f.get("barcode"))))
+        return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", ""),
+                                open=touched if action == "take" else None))
     # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
     # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
     kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight") + INVENTORY_EXTRA_KINDS else ""
@@ -2755,6 +2798,18 @@ def inventory_page():
                           else "shampoo" if it["material"] == "שמפו"
                           else "straight" if is_straight(it) else "rinse" if is_rinse(it)
                           else "noammonia" if is_na(it) else "")
+    # סריקת ברקוד: פריט מוכר נפתח מיד; ברקוד חדש - טופס הוספה עם הברקוד, או שיוך לפריט קיים
+    scan = norm_barcode(request.args.get("scan"))
+    scan_new = None
+    if scan:
+        hit = next((it for it in every if it["barcode"] == scan), None)
+        if hit:
+            return redirect(url_for("inventory_page", kind=kind_of(hit) or None,
+                                    company=hit["company"] or "ללא חברה", open=hit["id"]))
+        guess = lookup_barcode(scan)
+        scan_new = {"code": scan, "guess": guess,
+                    "choices": sorted(({"id": it["id"], "label": " ".join(x for x in (it["material"], it["type"], it["number"], "· " + it["company"] if it["company"] else "") if x)}
+                                     for it in every), key=lambda x: x["label"])}
     all_items = [it for it in every if kind_of(it) == kind]
     # לשונית לכל חברה: מציגים רק את הפריטים של החברה שנבחרה
     tabs = {}
@@ -2777,7 +2832,8 @@ def inventory_page():
                            straight_count=sum(1 for it in every if kind_of(it) == "straight"),
                            extra_counts={k: sum(1 for it in every if kind_of(it) == k) for k in INVENTORY_EXTRA_KINDS},
                            reg_count=sum(1 for it in every if kind_of(it) == ""),
-                           low_count=sum(1 for it in items if it["low"]))
+                           low_count=sum(1 for it in items if it["low"]),
+                           scan_new=scan_new, open_id=request.args.get("open", ""))
 
 
 @app.route("/app/inventory/summary")
