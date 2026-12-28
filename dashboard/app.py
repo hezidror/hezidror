@@ -2877,7 +2877,8 @@ def inventory_page():
     # מלאי מוצרים: בלי לשוניות חברה - שתי קבוצות, למכירה ולשימוש המספרה
     is_sale = lambda it: it["kind"] == "sale"
     if kind == "products":
-        tabs, company, items = [], "", sorted(all_items, key=lambda it: (it["company"], it["material"], it["type"]))
+        # בתוך כל קבוצה: לפי חברה (בלי חברה - בסוף)
+        tabs, company, items = [], "", sorted(all_items, key=lambda it: (not it["company"], it["company"].lower(), it["material"], it["type"]))
         groups = [{"title": "🛍️ מוצרים למכירה", "items": [it for it in items if is_sale(it)]},
                   {"title": "🧺 מוצרים לשימוש המספרה", "items": [it for it in items if not is_sale(it)]}]
     else:

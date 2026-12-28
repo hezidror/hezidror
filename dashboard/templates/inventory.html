@@ -57,6 +57,8 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chips button { border: 1px solid var(--accent); background: none; color: var(--ink); border-radius: 999px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
   .chips button.co { border-style: dashed; color: var(--muted); }
+  h4.cogrp { margin: 8px 0 -2px; font-size: 14px; color: var(--accent); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  h4.cogrp small { color: var(--muted); font-weight: 400; }
   h3.grp { margin: 10px 0 0; font-size: 17px; }
   h3.grp small { color: var(--muted); font-weight: 400; }
   .attach { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
@@ -210,10 +212,14 @@
       {% for grp in groups %}
       {% if grp.title %}<h3 class="grp">{{ grp.title }} <small>{{ grp["items"]|length }}</small></h3>{% endif %}
       {% if grp.title and not grp["items"] %}<p class="note">אין עדיין מוצרים בקבוצה הזו.</p>{% endif %}
+      {% set gi = loop.index %}
       {% for it in grp["items"] %}
       {% set prod = it.kind in ['sale', 'salon', 'shampoo'] %}
+      {% if grp.title and (loop.first or loop.previtem.company != it.company) %}
+      <h4 class="cogrp" data-co="{{ gi }}|{{ it.company }}">{{ it.company or 'ללא חברה' }} <small>{{ grp["items"]|selectattr("company", "equalto", it.company)|list|length }}</small></h4>
+      {% endif %}
       {% set pct = (it.left / it.units * 100) if it.units else 0 %}
-      <details class="item{{ ' low' if it.low else '' }}{{ ' hit' if it.id == open_id else '' }}" id="it-{{ it.id }}"{{ ' open' if it.id == open_id else '' }} data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number ~ ' ' ~ it.barcode)|lower }}">
+      <details class="item{{ ' low' if it.low else '' }}{{ ' hit' if it.id == open_id else '' }}" id="it-{{ it.id }}" data-co="{{ gi }}|{{ it.company }}"{{ ' open' if it.id == open_id else '' }} data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number ~ ' ' ~ it.barcode)|lower }}">
         <summary>
           <span class="name">{{ it.material }}{% if it.type %} {{ it.type }}{% endif %}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
           <span class="left"><b>{{ qty(it.left) }}</b><small>{{ 'יחידות' if it.unit == 'יחידה' or prod else 'אריזות' }}</small></span>
@@ -521,6 +527,7 @@ function confirmDel(btn) {
   function apply() {
     const v = norm(q.value); let shown = 0;
     items.forEach(el => { const ok = !v || norm(el.dataset.s).includes(v); el.hidden = !ok; if (ok) shown++; });
+    document.querySelectorAll("#items .cogrp").forEach(h => { h.hidden = !items.some(el => !el.hidden && el.dataset.co === h.dataset.co); });
     none.hidden = shown > 0;
     document.querySelectorAll(".qkeep").forEach(i => i.value = q.value);
   }
