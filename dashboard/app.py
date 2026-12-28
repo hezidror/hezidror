@@ -72,7 +72,7 @@ MATERIALS_TAB = "Materials"
 MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 # מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
 INVENTORY_TAB = "Inventory"
-INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:L1000"
+INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:M1000"
 # שינויי מחיר: מחיר ישן נשאר לביקורים שלפני רגע השינוי
 PRICE_HISTORY_TAB = "PriceHistory"
 PRICE_HISTORY_DATA_RANGE = "PriceHistory!A2:D2000"
@@ -90,7 +90,7 @@ TAB_HEADERS = {
     TAX_SETTINGS_TAB: ["Key", "Value"],
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
     INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
-                    "UsedAtCount", "PackPrice", "Type"],
+                    "UsedAtCount", "PackPrice", "Type", "Kind"],
     PRICE_HISTORY_TAB: ["Treatment", "OldPrice", "NewPrice", "ChangedAt"],
 }
 
@@ -2293,7 +2293,9 @@ def finance_save():
 # ---------------------------------------------------------------------------
 
 # יחידות: הכל מומר לגרם / מ"ל (ליטר וק"ג = 1000)
-MATERIAL_UNITS = {"גרם": 1, "מ\"ל": 1, "ק\"ג": 1000, "ליטר": 1000}
+MATERIAL_UNITS = {"גרם": 1, "מ\"ל": 1, "ק\"ג": 1000, "ליטר": 1000, "יחידה": 1}
+# סוגי מלאי שנשמרים בעמודה Kind: שמפו, מוצרים למכירה, ושימוש המספרה (מתכלים)
+INVENTORY_EXTRA_KINDS = ("shampoo", "sale", "salon")
 # איזה חומר נמדד בכל שדה כמות בכרטסת: "amount" לפי סוג הטיפול, "oxidant_amount" = חמצן
 AMOUNT_FIELD_MATERIAL = {"oxidant_amount": "חמצן", "shampoo_amount": "שמפו"}
 MATERIAL_SUGGESTIONS = ["צבע", "חמצן", "החלקה", "פסים", "שטיפה", "שמפו"]
@@ -2484,7 +2486,7 @@ def color_sort_key(number):
     return (0 if is_base else 1, level, tone, text)
 
 
-def inv_key(material, company, number, itype):
+def inv_key(material, company, number, itype, kind=""):
     """זהות של פריט במלאי, סלחנית: בלי רווחים/אותיות גדולות בחברה, מספר צבע
     בלי / . -, ו"רגיל" = בלי סוג. אותו מפתח = אותו פריט (שורה אחת)."""
     t = re.sub(r"\s+", " ", (itype or "").strip()).lower()
@@ -2492,7 +2494,9 @@ def inv_key(material, company, number, itype):
         t = ""
     elif "אמוניה" in t:
         t = "ללא אמוניה"
-    return ((material or "").strip(), re.sub(r"\s+", "", company or "").lower(), norm_code(number), t)
+    # מוצר למכירה ואותו מוצר לשימוש המספרה הם שני פריטים נפרדים
+    kind = kind if kind in ("sale", "salon") else ""
+    return ((material or "").strip(), re.sub(r"\s+", "", company or "").lower(), norm_code(number), t, kind)
 
 
 def merge_duplicate_rows(rows, status):
@@ -2500,10 +2504,10 @@ def merge_duplicate_rows(rows, status):
     לפי גודל האריזה של השורה הראשונה. מחזיר (rows, מזהי שורות שאוחדו)."""
     groups = {}
     for r in rows:
-        groups.setdefault(inv_key(r[1], r[2], r[3], r[11]), []).append(r)
+        groups.setdefault(inv_key(r[1], r[2], r[3], r[11], r[12]), []).append(r)
     out, merged = [], []
     for r in rows:
-        g = groups[inv_key(r[1], r[2], r[3], r[11])]
+        g = groups[inv_key(r[1], r[2], r[3], r[11], r[12])]
         if len(g) == 1:
             out.append(r)
             continue
@@ -2534,7 +2538,7 @@ def merge_duplicate_rows(rows, status):
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
-        r = list(r) + [""] * (12 - len(r))
+        r = list(r) + [""] * (13 - len(r))
         units, size = _num(r[4]), _num(r[5])
         if not r[0] or not r[1] or units is None or not size:
             continue
@@ -2546,12 +2550,15 @@ def load_inventory():
                     "used_at_count": _num(r[9]),
                     # מחיר לאריזה (רשות) - לשווי המלאי ולעלות החומרים בכרטסת
                     "pack_price": _num(r[10]),
-                    "type": (r[11] or "").strip()})
+                    "type": (r[11] or "").strip(),
+                    "kind": (r[12] or "").strip()})
     return out
 
 
 def _inventory_match(item, material, company, code, ctype=""):
     if item["material"] != material:
+        return False
+    if item.get("kind") == "sale":  # מוצר למכירה לא יורד משימוש בכרטסת
         return False
     # פריט בלי סוג = רגיל (לא תופס שימוש בצבע ללא אמוניה)
     if not type_matches(item.get("type") or "רגיל", ctype):
@@ -2612,7 +2619,7 @@ def inventory_page():
     if request.method == "POST":
         f = request.form
         action = f.get("action")
-        rows = [list(r) + [""] * (12 - len(r)) for r in
+        rows = [list(r) + [""] * (13 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
         go_tab = f.get("tab", "")
@@ -2633,6 +2640,18 @@ def inventory_page():
                 if r[0] == f.get("id"):
                     r[10] = "" if price is None else price
             flash("המחיר עודכן.")
+        elif action == "take":
+            # הורדה ידנית: נמכר, או נלקח לשימוש המספרה
+            n = _money(f.get("units"))
+            if n is None or n <= 0:
+                flash("הקלידו כמה יחידות להוריד.")
+                return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
+            touched = f.get("id")
+            for r in rows:
+                if r[0] == f.get("id"):
+                    left = status.get(r[0], {}).get("left", _num(r[4]) or 0)
+                    r[4], r[7] = round(max(left - n, 0), 3), today
+            flash(f"ירדו {n:g} ({'נמכר' if f.get('reason') == 'sold' else 'לשימוש המספרה'}).")
         elif action in ("count", "add_units"):
             n = _money(f.get("units"))
             extra = _money(f.get("extra"))
@@ -2661,14 +2680,22 @@ def inventory_page():
             company = normalize_treatment_name(f.get("company", ""))
             number = normalize_treatment_name(f.get("number", ""))
             itype = normalize_treatment_name(f.get("type", ""))
+            new_kind = f.get("kind") if f.get("kind") in INVENTORY_EXTRA_KINDS else ""
+            if new_kind == "shampoo" and not material:
+                material = "שמפו"
             go_tab = company or "ללא חברה"  # אחרי הוספה עוברים ללשונית של החברה
             units, size = _money(f.get("units")), _money(f.get("size"))
+            by_units = new_kind in ("sale", "salon") and not size  # בלי גודל: סופרים יחידות
+            if by_units:
+                size = 1.0
             extra = _money(f.get("extra"))
             unit = f.get("unit") if f.get("unit") in MATERIAL_UNITS else "גרם"
             for word, u in (("ליטר", "ליטר"), ("ק\"ג", "ק\"ג"), ("קג", "ק\"ג"), ("מ\"ל", "מ\"ל"), ("מל", "מ\"ל"), ("גרם", "גרם")):
                 if word in f.get("size", ""):
                     unit = u
                     break
+            if by_units:
+                unit = "יחידה"
             min_units = _money(f.get("min"))
             pack_price = _money(f.get("pack_price"))
             if extra and size:
@@ -2678,8 +2705,8 @@ def inventory_page():
             if not material or units is None or not size or units < 0 or size <= 0:
                 flash("צריך חומר, כמות אריזות וגודל אריזה.")
                 return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
-            key = inv_key(material, company, number, itype)
-            same = lambda r: inv_key(r[1], r[2], r[3], r[11]) == key
+            key = inv_key(material, company, number, itype, new_kind)
+            same = lambda r: inv_key(r[1], r[2], r[3], r[11], r[12]) == key
             existing = next((r for r in rows if same(r)), None)
             if existing:
                 # המספר כבר במלאי: מוסיפים את הכמות למה שנשאר, באותה שורה
@@ -2700,7 +2727,7 @@ def inventory_page():
                 touched = uuid.uuid4().hex[:10]
                 rows.append([touched, material, company, number, units, size, unit, today,
                              "" if min_units is None else min_units, "",
-                             "" if pack_price is None else pack_price, itype])
+                             "" if pack_price is None else pack_price, itype, new_kind])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         reset = set(merged_ids) | ({touched} if touched else set())
@@ -2714,17 +2741,19 @@ def inventory_page():
         return redirect(url_for("inventory_page", q=f.get("q", ""), company=go_tab, kind=f.get("kind", "")))
     # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
     # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
-    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight") else ""
+    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight") + INVENTORY_EXTRA_KINDS else ""
     every = inventory_status()
     keys = {}
     for it in every:
-        k = inv_key(it["material"], it["company"], it["number"], it["type"])
+        k = inv_key(it["material"], it["company"], it["number"], it["type"], it["kind"])
         keys[k] = keys.get(k, 0) + 1
     dup_count = sum(n - 1 for n in keys.values() if n > 1)
     is_na = lambda it: "אמוניה" in (it.get("type") or "")
     is_rinse = lambda it: it["material"] == "שטיפה" or "שטיפה" in (it.get("type") or "")
     is_straight = lambda it: it["material"] == "החלקה"
-    kind_of = lambda it: ("straight" if is_straight(it) else "rinse" if is_rinse(it)
+    kind_of = lambda it: (it["kind"] if it["kind"] in INVENTORY_EXTRA_KINDS
+                          else "shampoo" if it["material"] == "שמפו"
+                          else "straight" if is_straight(it) else "rinse" if is_rinse(it)
                           else "noammonia" if is_na(it) else "")
     all_items = [it for it in every if kind_of(it) == kind]
     # לשונית לכל חברה: מציגים רק את הפריטים של החברה שנבחרה
@@ -2746,6 +2775,7 @@ def inventory_page():
                            na_count=sum(1 for it in every if kind_of(it) == "noammonia"),
                            rinse_count=sum(1 for it in every if kind_of(it) == "rinse"),
                            straight_count=sum(1 for it in every if kind_of(it) == "straight"),
+                           extra_counts={k: sum(1 for it in every if kind_of(it) == k) for k in INVENTORY_EXTRA_KINDS},
                            reg_count=sum(1 for it in every if kind_of(it) == ""),
                            low_count=sum(1 for it in items if it["low"]))
 
