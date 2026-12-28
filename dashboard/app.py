@@ -2879,6 +2879,11 @@ def inventory_page():
     if kind == "products":
         # בתוך כל קבוצה: לפי חברה (בלי חברה - בסוף)
         tabs, company, items = [], "", sorted(all_items, key=lambda it: (not it["company"], it["company"].lower(), it["material"], it["type"]))
+        for it in items:  # שווי המלאי שנשאר: לפי מחיר קנייה, ולפי מחיר מכירה
+            left = max(it["left"], 0)
+            it["stock_cost"] = left * it["pack_price"] if it["pack_price"] else 0.0
+            it["stock_sale"] = left * it["sale_price"] if it["sale_price"] and it["kind"] == "sale" else 0.0
+            it["left_pos"] = left
         groups = [{"title": "🛍️ מוצרים למכירה", "items": [it for it in items if is_sale(it)]},
                   {"title": "🧺 מוצרים לשימוש המספרה", "items": [it for it in items if not is_sale(it)]}]
     else:

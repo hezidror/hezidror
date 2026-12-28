@@ -57,8 +57,10 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chips button { border: 1px solid var(--accent); background: none; color: var(--ink); border-radius: 999px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
   .chips button.co { border-style: dashed; color: var(--muted); }
-  h4.cogrp { margin: 8px 0 -2px; font-size: 14px; color: var(--accent); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
-  h4.cogrp small { color: var(--muted); font-weight: 400; }
+  .cogrp { margin: 10px 0 -2px; border-bottom: 1px solid var(--line); padding: 8px 10px; background: var(--surface); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+  .cogrp[hidden] { display: none; }
+  .cogrp h4 { margin: 0; font-size: 16px; color: var(--accent); }
+  .cosum { color: var(--muted); font-size: 13px; }
   h3.grp { margin: 10px 0 0; font-size: 17px; }
   h3.grp small { color: var(--muted); font-weight: 400; }
   .attach { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
@@ -210,13 +212,17 @@
     <input class="search" id="q" type="search" placeholder="חיפוש: חברה, מספר צבע, חומר" value="{{ q }}" aria-label="חיפוש במלאי">
     <div class="items" id="items">
       {% for grp in groups %}
-      {% if grp.title %}<h3 class="grp">{{ grp.title }} <small>{{ grp["items"]|length }}</small></h3>{% endif %}
+      {% if grp.title %}{% set g_cost = grp["items"]|sum(attribute="stock_cost") %}{% set g_sale = grp["items"]|sum(attribute="stock_sale") %}
+      <h3 class="grp">{{ grp.title }} <small>{{ grp["items"]|length }} מוצרים · {{ qty(grp["items"]|sum(attribute="left_pos")) }} יחידות{% if g_cost %} · קנייה {{ "{:,.0f}".format(g_cost) }}₪{% endif %}{% if g_sale %} · מכירה {{ "{:,.0f}".format(g_sale) }}₪{% endif %}</small></h3>{% endif %}
       {% if grp.title and not grp["items"] %}<p class="note">אין עדיין מוצרים בקבוצה הזו.</p>{% endif %}
       {% set gi = loop.index %}
       {% for it in grp["items"] %}
       {% set prod = it.kind in ['sale', 'salon', 'shampoo'] %}
       {% if grp.title and (loop.first or loop.previtem.company != it.company) %}
-      <h4 class="cogrp" data-co="{{ gi }}|{{ it.company }}">{{ it.company or 'ללא חברה' }} <small>{{ grp["items"]|selectattr("company", "equalto", it.company)|list|length }}</small></h4>
+      {% set co_items = grp["items"]|selectattr("company", "equalto", it.company)|list %}
+      {% set co_cost = co_items|sum(attribute="stock_cost") %}{% set co_sale = co_items|sum(attribute="stock_sale") %}
+      <div class="cogrp" data-co="{{ gi }}|{{ it.company }}"><h4>{{ it.company or 'ללא חברה' }}</h4>
+        <span class="cosum">{{ co_items|length }} מוצרים · {{ qty(co_items|sum(attribute="left_pos")) }} יחידות{% if co_cost %} · שווי קנייה {{ "{:,.0f}".format(co_cost) }}₪{% endif %}{% if co_sale %} · שווי מכירה <b class="sp">{{ "{:,.0f}".format(co_sale) }}₪</b>{% if co_cost %} (רווח צפוי {{ "{:,.0f}".format(co_sale - co_cost) }}₪){% endif %}{% endif %}{% if co_items|selectattr("low")|list %} · <b style="color:var(--danger)">⚠ {{ co_items|selectattr("low")|list|length }} במינימום</b>{% endif %}</span></div>
       {% endif %}
       {% set pct = (it.left / it.units * 100) if it.units else 0 %}
       <details class="item{{ ' low' if it.low else '' }}{{ ' hit' if it.id == open_id else '' }}" id="it-{{ it.id }}" data-co="{{ gi }}|{{ it.company }}"{{ ' open' if it.id == open_id else '' }} data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number ~ ' ' ~ it.barcode)|lower }}">
