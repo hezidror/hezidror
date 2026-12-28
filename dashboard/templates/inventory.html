@@ -40,6 +40,11 @@
   .scanman { display: flex; gap: 6px; margin: 0; flex: 1 1 200px; }
   .scanman input { flex: 1; min-width: 0; padding: 10px; border-radius: 10px; }
   .scannew { border: 1px solid var(--accent); }
+  .hitform { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
+  .hitform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  .hitform input { width: 90px; padding: 10px; border-radius: 10px; font-size: 16px; text-align: center; }
+  h3.grp { margin: 10px 0 0; font-size: 17px; }
+  h3.grp small { color: var(--muted); font-weight: 400; }
   .attach { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
   .attach label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); flex: 1 1 220px; }
   .attach select { padding: 10px; border-radius: 10px; }
@@ -87,9 +92,7 @@
       <a href="{{ url_for('inventory_page', kind='noammonia') }}" class="{{ 'on' if kind == 'noammonia' else '' }}">🌿 ללא אמוניה <small>{{ na_count }}</small></a>
       <a href="{{ url_for('inventory_page', kind='rinse') }}" class="{{ 'on' if kind == 'rinse' else '' }}">💧 שטיפות <small>{{ rinse_count }}</small></a>
       <a href="{{ url_for('inventory_page', kind='straight') }}" class="{{ 'on' if kind == 'straight' else '' }}">✨ החלקות <small>{{ straight_count }}</small></a>
-      <a href="{{ url_for('inventory_page', kind='shampoo') }}" class="{{ 'on' if kind == 'shampoo' else '' }}">🧴 שמפו <small>{{ extra_counts.shampoo }}</small></a>
-      <a href="{{ url_for('inventory_page', kind='sale') }}" class="{{ 'on' if kind == 'sale' else '' }}">🛍️ מוצרים למכירה <small>{{ extra_counts.sale }}</small></a>
-      <a href="{{ url_for('inventory_page', kind='salon') }}" class="{{ 'on' if kind == 'salon' else '' }}">🧺 שימוש המספרה <small>{{ extra_counts.salon }}</small></a>
+      <a href="{{ url_for('inventory_page', kind='products') }}" class="{{ 'on' if kind == 'products' else '' }}">🧴 מלאי מוצרים <small>{{ products_count }}</small></a>
     </nav>
     <div class="scanbar">
       <button type="button" class="btn-gold" id="scanBtn">📷 סריקת ברקוד</button>
@@ -105,6 +108,25 @@
     {% endif %}
   </section>
 
+  {% if scan_hit %}
+  {% set sh = scan_hit %}
+  <section class="sec scannew" id="scanHit">
+    <h2>📷 {{ sh.material }}{% if sh.type %} {{ sh.type }}{% endif %}{% if sh.company %} · {{ sh.company }}{% endif %}</h2>
+    <p class="note">{{ 'למכירה' if sh.kind == 'sale' else 'לשימוש המספרה' }} · נשארו <b>{{ qty(sh.left) }}</b></p>
+    <form method="post" class="hitform"><input type="hidden" name="action" value="take"><input type="hidden" name="id" value="{{ sh.id }}"><input type="hidden" name="kind" value="{{ kind }}">
+      <label>כמות<input name="units" inputmode="decimal" value="1" required></label>
+      {% if sh.kind == 'sale' %}
+      <button class="btn-gold" type="submit" name="reason" value="sold">💰 נמכר</button>
+      <button class="btn-ghost" type="submit" name="reason" value="salon">🧺 עבר לשימוש המספרה</button>
+      {% else %}
+      <button class="btn-gold" type="submit" name="reason" value="salon">➖ הורדה (נגמר / נפתח)</button>
+      {% endif %}
+    </form>
+    <form method="post" class="hitform"><input type="hidden" name="action" value="add_units"><input type="hidden" name="id" value="{{ sh.id }}"><input type="hidden" name="kind" value="{{ kind }}">
+      <label>קניתי עוד<input name="units" inputmode="decimal" placeholder="יחידות" required></label><button class="small" type="submit">➕ הוספה</button></form>
+  </section>
+  {% endif %}
+
   {% if scan_new %}
   <section class="sec scannew">
     <h2>📷 ברקוד חדש: <bdi dir="ltr">{{ scan_new.code }}</bdi></h2>
@@ -119,66 +141,68 @@
   {% endif %}
 
   <section class="sec">
-    <h2>{{ {'noammonia': 'הוספת צבע ללא אמוניה', 'rinse': 'הוספת שטיפה', 'straight': 'הוספת החלקה', 'shampoo': 'הוספת שמפו', 'sale': 'הוספת מוצר למכירה', 'salon': 'הוספת פריט לשימוש המספרה'}.get(kind, 'הוספת פריט למלאי') }}</h2>
+    <h2>{{ {'noammonia': 'הוספת צבע ללא אמוניה', 'rinse': 'הוספת שטיפה', 'straight': 'הוספת החלקה', 'products': 'הוספת מוצר'}.get(kind, 'הוספת פריט למלאי') }}</h2>
     <datalist id="ctypes"><option value="רגיל"><option value="ללא אמוניה"></datalist>
     <datalist id="mats">{% for m in suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
     <form class="add" method="post">
       <input type="hidden" name="action" value="add"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
       {% if kind == 'straight' %}<input type="hidden" name="material" value="החלקה">
       {% elif kind == 'rinse' %}<input type="hidden" name="material" value="שטיפה">
-      {% elif kind == 'shampoo' %}<label>חומר<input name="material" value="שמפו" required></label>
-      {% elif kind == 'sale' %}<label>שם המוצר<input name="material" placeholder="למשל שמפו, מסכה, ספריי" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required></label>
-      {% elif kind == 'salon' %}<label>פריט<input name="material" placeholder="למשל שמפו, מרכך, כפפות, נייר כסף" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required></label>
+      {% elif kind == 'products' %}<label>המוצר הוא<select name="purpose"><option value="sale">🛍️ למכירה</option><option value="salon">🧺 לשימוש המספרה</option></select></label>
+      <label>שם המוצר<input name="material" placeholder="למשל שמפו, מסכה, כפפות" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required></label>
       {% else %}<label>חומר<input name="material" list="mats" value="{{ 'צבע' if kind else '' }}" required></label>{% endif %}
       <label>חברה<input name="company" value="{{ scan_new.guess.brand if scan_new and scan_new.guess and scan_new.guess.brand else (company if company and company != 'ללא חברה' else '') }}"></label>
       {% if kind == 'noammonia' %}<input type="hidden" name="type" value="ללא אמוניה">
       {% elif kind == 'rinse' %}<label>סוג (רשות)<input name="type" placeholder="למשל טונר, גלוס"></label>
       {% elif kind == 'straight' %}<label>סוג ההחלקה<input name="type" placeholder="למשל ברזילאית, קרטין, אורגנית"></label>
-      {% elif kind in ['shampoo', 'sale', 'salon'] %}<label>סוג (רשות)<input name="type" placeholder="למשל לשיער צבוע, לחות"></label>
+      {% elif kind == 'products' %}<label>סוג (רשות)<input name="type" placeholder="למשל לשיער צבוע, לחות"></label>
       {% else %}<label>סוג (רשות)<input name="type" list="ctypes" placeholder="רגיל"></label>{% endif %}
-      {% set by_units = kind in ['sale', 'salon'] %}
-      {% if kind not in ['straight', 'shampoo', 'sale', 'salon'] %}<label>מספר צבע<input name="number"></label>{% endif %}
+      {% set by_units = kind == 'products' %}
+      {% if kind not in ['straight', 'products'] %}<label>מספר צבע<input name="number"></label>{% endif %}
       <label>{{ 'כמות יחידות' if by_units else 'כמות אריזות שלמות' }}<input name="units" inputmode="decimal"></label>
       {% if not by_units %}<label>ועוד שארית (גרם / מ"ל)<input name="extra" inputmode="decimal"></label>{% endif %}
       <label>{{ 'גודל (רשות)' if by_units else 'גודל אריזה' }}<input name="size" inputmode="decimal" value="{{ scan_new.guess.size if scan_new and scan_new.guess else '' }}"{% if by_units %} placeholder="למשל 300 מ&quot;ל"{% else %} required{% endif %}></label>
       <label>יחידה<select name="unit">{% for u in units %}<option{% if (scan_new and scan_new.guess and scan_new.guess.size and u == scan_new.guess.unit) or (not (scan_new and scan_new.guess and scan_new.guess.size) and by_units and u == 'מ"ל') %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
       <label>{{ 'מחיר קנייה ליחידה ₪ (רשות)' if by_units else 'מחיר לאריזה ₪ (רשות)' }}<input name="pack_price" inputmode="decimal"></label>
       <label>התראה מתחת ל (רשות)<input name="min" inputmode="decimal"></label>
-      {% if scan_new or kind in ['shampoo', 'sale', 'salon'] %}<label>ברקוד (רשות)<input name="barcode" inputmode="numeric" value="{{ scan_new.code if scan_new else '' }}"></label>{% endif %}
+      {% if scan_new or kind == 'products' %}<label>ברקוד (רשות)<input name="barcode" inputmode="numeric" value="{{ scan_new.code if scan_new else '' }}"></label>{% endif %}
       <button class="btn-gold" type="submit">💾 שמירה</button>
     </form>
     <details class="help"><summary>הסבר על השדות</summary>
     <p class="note"><b>חומר</b> כמו בכרטסת: "צבע", "החלקה", "פסים", "חמצן". <b>מספר צבע</b> כמו שנרשם בכרטסת בשדה "מספר צבע" (6/00, 6.00 ו-600 נחשבים אותו מספר). לחמצן, ב"סוג" כותבים את סוג החמצן כמו בכרטסת (למשל 20vol). פריט בלי חברה או בלי מספר תופס את כל השימושים בחומר הזה.</p>
-    <p class="note">{% if kind == 'shampoo' %}<b>שמפו:</b> שמפו שבשימוש המספרה. כמות שמפו שנרשמה בכרטסת (למשל בשטיפת פסים) יורדת מכאן לבד, ובכל פריט יש גם "הורדה" ידנית - כשבקבוק נגמר או נלקח לכיור.{% elif kind == 'sale' %}<b>מוצרים למכירה:</b> סופרים ביחידות. כשמוכרים מוצר לוחצים על הפריט ← "הורדה" ← נמכר. אם לוקחים מוצר מהמלאי לשימוש במספרה בוחרים "לשימוש המספרה". שימוש בכרטסת לא יורד ממוצרים למכירה.{% elif kind == 'salon' %}<b>שימוש המספרה:</b> כל מה שהמספרה צורכת ולא נמכר: שמפו ומרכך לכיור, כפפות, נייר כסף, מגבות חד-פעמיות. כשמשהו נגמר או נפתח, לוחצים על הפריט ← "הורדה".{% elif kind == 'straight' %}<b>החלקות:</b> כל פריט שנוסף כאן נשמר כהחלקה. רושמים חברה וסוג ההחלקה, כמו שנכתב בכרטסת בשדה "סוג החלקה". שימוש בכרטסת יורד מהפריט עם אותה חברה ואותו סוג (פריט בלי סוג תופס כל החלקה של החברה).{% elif kind == 'rinse' %}<b>שטיפות:</b> כל פריט שנוסף כאן נשמר כשטיפה. בכרטסת בוחרים טיפול שהשם שלו כולל "שטיפה", ושם נפתחים שדות החברה, המספר והכמות - והכמות יורדת מכאן.{% elif kind %}<b>ללא אמוניה:</b> כל פריט שנוסף כאן נשמר כצבע ללא אמוניה. שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מכאן.{% else %}<b>צבע ללא אמוניה</b> נמצא בדף נפרד (למעלה). כל הפריטים כאן נחשבים רגילים, גם אם לא נרשם להם סוג, ושימוש בצבע רגיל יורד מהם.{% endif %}</p>
+    <p class="note">{% if kind == 'products' %}<b>מלאי מוצרים:</b> בוחרים אם המוצר <b>למכירה</b> או <b>לשימוש המספרה</b>, והוא נכנס לבד לקבוצה שלו. סופרים ביחידות (גודל הבקבוק הוא רשות). מוצר למכירה: בסריקה או בפתיחת המוצר בוחרים "נמכר" או "עבר לשימוש המספרה" - ואז הוא עובר לקבוצת שימוש המספרה. כמות שמפו שנרשמת בכרטסת יורדת רק ממוצרים לשימוש המספרה.{% elif kind == 'straight' %}<b>החלקות:</b> כל פריט שנוסף כאן נשמר כהחלקה. רושמים חברה וסוג ההחלקה, כמו שנכתב בכרטסת בשדה "סוג החלקה". שימוש בכרטסת יורד מהפריט עם אותה חברה ואותו סוג (פריט בלי סוג תופס כל החלקה של החברה).{% elif kind == 'rinse' %}<b>שטיפות:</b> כל פריט שנוסף כאן נשמר כשטיפה. בכרטסת בוחרים טיפול שהשם שלו כולל "שטיפה", ושם נפתחים שדות החברה, המספר והכמות - והכמות יורדת מכאן.{% elif kind %}<b>ללא אמוניה:</b> כל פריט שנוסף כאן נשמר כצבע ללא אמוניה. שימוש בטיפול "צבע ללא אמוניה" (או כשב"סוג הצבע" בכרטסת כתוב ללא אמוניה) יורד מכאן.{% else %}<b>צבע ללא אמוניה</b> נמצא בדף נפרד (למעלה). כל הפריטים כאן נחשבים רגילים, גם אם לא נרשם להם סוג, ושימוש בצבע רגיל יורד מהם.{% endif %}</p>
     <p class="note"><b>שארית:</b> שפופרת פתוחה אפשר לרשום בגרמים (או במ"ל), למשל 3 אריזות שלמות ועוד 20 גרם, והאפליקציה תחשב לבד כמה אריזות זה. אפשר גם לכתוב ישר חלק של אריזה, כמו 3.5.</p>
     <p class="note"><b>קניתי עוד</b> מוסיף אריזות למה שנשאר. <b>ספירה מחדש</b> קובע כמה יש עכשיו, והשימוש נספר מהיום. שמירה של אותו חומר, חברה ומספר שוב מחליפה את הפריט.</p>
     </details>
   </section>
 
   <section class="sec">
-    <h2>{% if kind %}{{ {'rinse': 'שטיפות', 'straight': 'החלקות', 'noammonia': 'ללא אמוניה', 'shampoo': 'שמפו', 'sale': 'מוצרים למכירה', 'salon': 'שימוש המספרה'}[kind] }}{% if company %} · {{ company }}{% endif %}{% else %}{{ company if company else 'מה יש במספרה' }}{% endif %}</h2>
-    {% if kind == 'sale' %}<p class="note">כשמוכרים: פותחים את המוצר ← "הורדה" ← נמכר. מוצר שנלקח למספרה: "לשימוש המספרה".</p>
-    {% elif kind == 'salon' %}<p class="note">כשמשהו נגמר או נפתח: פותחים את הפריט ← "הורדה".</p>
+    <h2>{% if kind %}{{ {'rinse': 'שטיפות', 'straight': 'החלקות', 'noammonia': 'ללא אמוניה', 'products': 'מלאי מוצרים'}[kind] }}{% if company %} · {{ company }}{% endif %}{% else %}{{ company if company else 'מה יש במספרה' }}{% endif %}</h2>
+    {% if kind == 'products' %}<p class="note">סורקים ברקוד, או פותחים מוצר ← "הורדה": במוצר למכירה בוחרים נמכר או עבר לשימוש המספרה; במוצר של המספרה - כשהוא נגמר או נפתח.</p>
     {% else %}<p class="note">כל שימוש שנרשם בכרטסת לקוח (חברה, מספר צבע וכמות) יורד לבד מהמלאי. השימוש נספר מתאריך הספירה האחרונה של הפריט.</p>{% endif %}
     {% if items %}
     <input class="search" id="q" type="search" placeholder="חיפוש: חברה, מספר צבע, חומר" value="{{ q }}" aria-label="חיפוש במלאי">
     <div class="items" id="items">
-      {% for it in items %}
+      {% for grp in groups %}
+      {% if grp.title %}<h3 class="grp">{{ grp.title }} <small>{{ grp["items"]|length }}</small></h3>{% endif %}
+      {% if grp.title and not grp["items"] %}<p class="note">אין עדיין מוצרים בקבוצה הזו.</p>{% endif %}
+      {% for it in grp["items"] %}
+      {% set prod = it.kind in ['sale', 'salon', 'shampoo'] %}
       {% set pct = (it.left / it.units * 100) if it.units else 0 %}
       <details class="item{{ ' low' if it.low else '' }}{{ ' hit' if it.id == open_id else '' }}" id="it-{{ it.id }}"{{ ' open' if it.id == open_id else '' }} data-s="{{ (it.material ~ ' ' ~ it.type ~ ' ' ~ it.company ~ ' ' ~ it.number ~ ' ' ~ it.barcode)|lower }}">
         <summary>
           <span class="name">{{ it.material }}{% if it.type %} {{ it.type }}{% endif %}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
-          <span class="left"><b>{{ qty(it.left) }}</b><small>{{ 'יחידות' if it.unit == 'יחידה' or kind in ['sale', 'salon'] else 'אריזות' }}</small></span>
-          <span class="sub">{% if it.unit != 'יחידה' %}אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · {% endif %}נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} {% if it.unit != 'יחידה' and kind not in ['sale', 'salon'] %} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% endif %}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ {{ 'ליחידה' if it.unit == 'יחידה' else 'לאריזה' }}{% endif %}{% if it.barcode %} · 📷{% endif %}</span>
+          <span class="left"><b>{{ qty(it.left) }}</b><small>{{ 'יחידות' if it.unit == 'יחידה' or prod else 'אריזות' }}</small></span>
+          <span class="sub">{% if it.unit != 'יחידה' %}אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · {% endif %}נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} {% if it.unit != 'יחידה' and it.kind != 'sale' and (it.used or not prod) %} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% endif %}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ {{ 'ליחידה' if it.unit == 'יחידה' else 'לאריזה' }}{% endif %}{% if it.barcode %} · 📷{% endif %}</span>
           <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
         </summary>
         <div class="body">
-          {% set cnt = 'יחידות' if kind in ['sale', 'salon'] else 'אריזות' %}
+          {% set cnt = 'יחידות' if prod else 'אריזות' %}
           <div class="acts">
-            {% if kind in ['shampoo', 'sale', 'salon'] %}
+            {% if prod %}
             <form method="post"><input type="hidden" name="action" value="take"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
-              <label>הורדה<input name="units" inputmode="decimal" placeholder="{{ 'יחידות' if kind != 'shampoo' else 'אריזות' }}" value="1" required></label>
-              {% if kind == 'sale' %}<label>סיבה<select name="reason"><option value="sold">נמכר</option><option value="salon">לשימוש המספרה</option></select></label>
+              <label>הורדה<input name="units" inputmode="decimal" placeholder="יחידות" value="1" required></label>
+              {% if it.kind == 'sale' %}<label>סיבה<select name="reason"><option value="sold">נמכר</option><option value="salon">עבר לשימוש המספרה</option></select></label>
               {% else %}<input type="hidden" name="reason" value="salon">{% endif %}
               <button class="small" type="submit">➖ הורדה</button></form>
             {% endif %}
@@ -186,9 +210,9 @@
               <label>קניתי עוד<input name="units" inputmode="decimal" placeholder="{{ cnt }}" required></label><button class="small" type="submit">➕ הוספה</button></form>
             <form method="post"><input type="hidden" name="action" value="count"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="q" class="qkeep"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="{{ cnt }}"></label>
-              {% if kind not in ['sale', 'salon'] %}<label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label>{% endif %}<button class="small" type="submit">✔ עדכון</button></form>
+              {% if not prod %}<label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label>{% endif %}<button class="small" type="submit">✔ עדכון</button></form>
             <form method="post"><input type="hidden" name="action" value="price"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
-              <label>{{ 'מחיר ליחידה ₪' if kind in ['sale', 'salon'] else 'מחיר לאריזה ₪' }}<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label><button class="small" type="submit">💾</button></form>
+              <label>{{ 'מחיר ליחידה ₪' if prod else 'מחיר לאריזה ₪' }}<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label><button class="small" type="submit">💾</button></form>
             <form method="post"><input type="hidden" name="action" value="barcode"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>ברקוד<input name="barcode" inputmode="numeric" value="{{ it.barcode }}" style="width:140px"></label><button class="small" type="submit">💾</button></form>
             <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
@@ -201,6 +225,7 @@
           {% else %}<p class="note">עוד לא נרשם שימוש מאז הספירה.</p>{% endif %}
         </div>
       </details>
+      {% endfor %}
       {% endfor %}
     </div>
     <p class="note" id="noRes" hidden>לא נמצא פריט כזה.</p>
@@ -265,7 +290,8 @@
   });
   document.getElementById("scanClose").addEventListener("click", stop);
   const hit = document.querySelector(".item.hit");
-  if (hit) { hit.scrollIntoView({ block: "center" }); const t = hit.querySelector('form input[name="units"]'); if (t) t.focus({ preventScroll: true }); }
+  if (document.getElementById("scanHit")) { document.getElementById("scanHit").scrollIntoView({ block: "start" }); }
+  else if (hit) { hit.scrollIntoView({ block: "center" }); const t = hit.querySelector('form input[name="units"]'); if (t) t.focus({ preventScroll: true }); }
 })();
 function confirmDel(btn) {
   if (btn.dataset.armed) return true;

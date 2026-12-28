@@ -2522,7 +2522,7 @@ def inv_key(material, company, number, itype, kind=""):
     elif "אמוניה" in t:
         t = "ללא אמוניה"
     # מוצר למכירה ואותו מוצר לשימוש המספרה הם שני פריטים נפרדים
-    kind = kind if kind in ("sale", "salon") else ""
+    kind = "salon" if kind == "shampoo" else kind if kind in ("sale", "salon") else ""
     return ((material or "").strip(), re.sub(r"\s+", "", company or "").lower(), norm_code(number), t, kind)
 
 
@@ -2650,6 +2650,7 @@ def inventory_page():
         rows = [list(r) + [""] * (14 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
+        also_touched = []
         go_tab = f.get("tab", "")
         today = local_now().strftime("%Y-%m-%d")
         status = {it["id"]: it for it in inventory_status()}
@@ -2684,11 +2685,27 @@ def inventory_page():
                 flash("הקלידו כמה יחידות להוריד.")
                 return redirect(url_for("inventory_page", company=f.get("tab", ""), kind=f.get("kind", "")))
             touched = f.get("id")
-            for r in rows:
-                if r[0] == f.get("id"):
-                    left = status.get(r[0], {}).get("left", _num(r[4]) or 0)
-                    r[4], r[7] = round(max(left - n, 0), 3), today
-            flash(f"ירדו {n:g} ({'נמכר' if f.get('reason') == 'sold' else 'לשימוש המספרה'}).")
+            src = next((r for r in rows if r[0] == touched), None)
+            if src:
+                left = status.get(src[0], {}).get("left", _num(src[4]) or 0)
+                src[4], src[7] = round(max(left - n, 0), 3), today
+                if src[12] == "sale" and f.get("reason") == "salon":
+                    # מוצר שעבר מהמדף לשימוש המספרה: עובר לאותו מוצר בקבוצת "שימוש המספרה"
+                    twin_key = inv_key(src[1], src[2], src[3], src[11], "salon")
+                    twin = next((r for r in rows if r is not src and inv_key(r[1], r[2], r[3], r[11], r[12]) == twin_key), None)
+                    if twin:
+                        t_left = status.get(twin[0], {}).get("left", _num(twin[4]) or 0)
+                        twin[4], twin[7] = round(max(t_left, 0) + n, 3), today
+                    else:
+                        twin = [uuid.uuid4().hex[:10], src[1], src[2], src[3], n, src[5], src[6], today,
+                                "", "", src[10], src[11], "salon", ""]
+                        rows.append(twin)
+                    also_touched.append(twin[0])
+                    flash(f"{n:g} עברו לשימוש המספרה.")
+                elif src[12] == "sale":
+                    flash(f"נרשם: נמכרו {n:g}.")
+                else:
+                    flash(f"ירדו {n:g}.")
         elif action in ("count", "add_units"):
             n = _money(f.get("units"))
             extra = _money(f.get("extra"))
@@ -2717,9 +2734,9 @@ def inventory_page():
             company = normalize_treatment_name(f.get("company", ""))
             number = normalize_treatment_name(f.get("number", ""))
             itype = normalize_treatment_name(f.get("type", ""))
-            new_kind = f.get("kind") if f.get("kind") in INVENTORY_EXTRA_KINDS else ""
-            if new_kind == "shampoo" and not material:
-                material = "שמפו"
+            # מלאי מוצרים: בוחרים אם המוצר למכירה או לשימוש המספרה
+            new_kind = (f.get("purpose") if f.get("purpose") in ("sale", "salon") else "salon") \
+                if f.get("kind") == "products" else ""
             go_tab = company or "ללא חברה"  # אחרי הוספה עוברים ללשונית של החברה
             units, size = _money(f.get("units")), _money(f.get("size"))
             by_units = new_kind in ("sale", "salon") and not size  # בלי גודל: סופרים יחידות
@@ -2770,7 +2787,7 @@ def inventory_page():
                              "" if pack_price is None else pack_price, itype, new_kind, barcode])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
-        reset = set(merged_ids) | ({touched} if touched else set())
+        reset = set(merged_ids) | ({touched} if touched else set()) | set(also_touched)
         if reset:
             # נקודת ייחוס: כל מה שנוצל עד עכשיו כבר "בפנים" בכמות שנשמרה
             used = {it["id"]: it["used_all"] for it in inventory_status()}
@@ -2784,7 +2801,7 @@ def inventory_page():
                                 open=touched if action == "take" else None))
     # שני דפים נפרדים: "ללא אמוניה" (פריטים עם סוג שמזכיר אמוניה) וכל השאר.
     # פריטים בלי סוג נשארים בדף הרגיל - אין צורך לשנות אותם.
-    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight") + INVENTORY_EXTRA_KINDS else ""
+    kind = request.args.get("kind") if request.args.get("kind") in ("noammonia", "rinse", "straight", "products") else ""
     every = inventory_status()
     keys = {}
     for it in every:
@@ -2794,8 +2811,7 @@ def inventory_page():
     is_na = lambda it: "אמוניה" in (it.get("type") or "")
     is_rinse = lambda it: it["material"] == "שטיפה" or "שטיפה" in (it.get("type") or "")
     is_straight = lambda it: it["material"] == "החלקה"
-    kind_of = lambda it: (it["kind"] if it["kind"] in INVENTORY_EXTRA_KINDS
-                          else "shampoo" if it["material"] == "שמפו"
+    kind_of = lambda it: ("products" if it["kind"] in INVENTORY_EXTRA_KINDS or it["material"] == "שמפו"
                           else "straight" if is_straight(it) else "rinse" if is_rinse(it)
                           else "noammonia" if is_na(it) else "")
     # סריקת ברקוד: פריט מוכר נפתח מיד; ברקוד חדש - טופס הוספה עם הברקוד, או שיוך לפריט קיים
@@ -2805,7 +2821,8 @@ def inventory_page():
         hit = next((it for it in every if it["barcode"] == scan), None)
         if hit:
             return redirect(url_for("inventory_page", kind=kind_of(hit) or None,
-                                    company=hit["company"] or "ללא חברה", open=hit["id"]))
+                                    company=None if kind_of(hit) == "products" else (hit["company"] or "ללא חברה"),
+                                    open=hit["id"], scanned=1))
         guess = lookup_barcode(scan)
         scan_new = {"code": scan, "guess": guess,
                     "choices": sorted(({"id": it["id"], "label": " ".join(x for x in (it["material"], it["type"], it["number"], "· " + it["company"] if it["company"] else "") if x)}
@@ -2824,13 +2841,24 @@ def inventory_page():
     if company not in {t["name"] for t in tabs}:
         company = tabs[0]["name"] if tabs else ""
     items = [it for it in all_items if not company or (it["company"] or "ללא חברה") == company]
+    # מלאי מוצרים: בלי לשוניות חברה - שתי קבוצות, למכירה ולשימוש המספרה
+    is_sale = lambda it: it["kind"] == "sale"
+    if kind == "products":
+        tabs, company, items = [], "", sorted(all_items, key=lambda it: (it["company"], it["material"], it["type"]))
+        groups = [{"title": "🛍️ מוצרים למכירה", "items": [it for it in items if is_sale(it)]},
+                  {"title": "🧺 מוצרים לשימוש המספרה", "items": [it for it in items if not is_sale(it)]}]
+    else:
+        groups = [{"title": "", "items": items}]
+    scan_hit = next((it for it in items if it["id"] == request.args.get("open")), None) \
+        if request.args.get("scanned") else None
     return render_template("inventory.html", items=items, units=list(MATERIAL_UNITS),
                            suggestions=MATERIAL_SUGGESTIONS, q=request.args.get("q", ""),
                            tabs=tabs, company=company, total=len(all_items), kind=kind, dup_count=dup_count,
                            na_count=sum(1 for it in every if kind_of(it) == "noammonia"),
                            rinse_count=sum(1 for it in every if kind_of(it) == "rinse"),
                            straight_count=sum(1 for it in every if kind_of(it) == "straight"),
-                           extra_counts={k: sum(1 for it in every if kind_of(it) == k) for k in INVENTORY_EXTRA_KINDS},
+                           products_count=sum(1 for it in every if kind_of(it) == "products"),
+                           groups=groups, scan_hit=scan_hit,
                            reg_count=sum(1 for it in every if kind_of(it) == ""),
                            low_count=sum(1 for it in items if it["low"]),
                            scan_new=scan_new, open_id=request.args.get("open", ""))
