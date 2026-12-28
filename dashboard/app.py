@@ -72,7 +72,7 @@ MATERIALS_TAB = "Materials"
 MATERIALS_SHEET_DATA_RANGE = "Materials!A2:G300"
 # מלאי: ספירה של אריזות לכל חומר/חברה/מספר, והשימוש מאז הספירה מחושב מהכרטסות.
 INVENTORY_TAB = "Inventory"
-INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:N1000"
+INVENTORY_SHEET_DATA_RANGE = "Inventory!A2:O1000"
 # שינויי מחיר: מחיר ישן נשאר לביקורים שלפני רגע השינוי
 PRICE_HISTORY_TAB = "PriceHistory"
 PRICE_HISTORY_DATA_RANGE = "PriceHistory!A2:D2000"
@@ -90,7 +90,7 @@ TAB_HEADERS = {
     TAX_SETTINGS_TAB: ["Key", "Value"],
     MATERIALS_TAB: ["Id", "Material", "Company", "Price", "Size", "Unit", "Type"],
     INVENTORY_TAB: ["Id", "Material", "Company", "Number", "Units", "PackSize", "Unit", "CountedAt", "MinUnits",
-                    "UsedAtCount", "PackPrice", "Type", "Kind", "Barcode"],
+                    "UsedAtCount", "PackPrice", "Type", "Kind", "Barcode", "SalePrice"],
     PRICE_HISTORY_TAB: ["Treatment", "OldPrice", "NewPrice", "ChangedAt"],
 }
 
@@ -2565,7 +2565,7 @@ def merge_duplicate_rows(rows, status):
 def load_inventory():
     out = []
     for r in _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE):
-        r = list(r) + [""] * (14 - len(r))
+        r = list(r) + [""] * (15 - len(r))
         units, size = _num(r[4]), _num(r[5])
         if not r[0] or not r[1] or units is None or not size:
             continue
@@ -2579,7 +2579,9 @@ def load_inventory():
                     "pack_price": _num(r[10]),
                     "type": (r[11] or "").strip(),
                     "kind": (r[12] or "").strip(),
-                    "barcode": norm_barcode(r[13])})
+                    "barcode": norm_barcode(r[13]),
+                    # מחיר מכירה ללקוח (למוצרים למכירה)
+                    "sale_price": _num(r[14])})
     return out
 
 
@@ -2647,7 +2649,7 @@ def inventory_page():
     if request.method == "POST":
         f = request.form
         action = f.get("action")
-        rows = [list(r) + [""] * (14 - len(r)) for r in
+        rows = [list(r) + [""] * (15 - len(r)) for r in
                 _read_tab_rows(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, force=True) if r]
         touched = None
         also_touched = []
@@ -2665,9 +2667,12 @@ def inventory_page():
             pass  # האיחוד כבר נעשה למעלה
         elif action == "price":
             price = _money(f.get("pack_price"))
+            sale_price = _money(f.get("sale_price"))
             for r in rows:
                 if r[0] == f.get("id"):
                     r[10] = "" if price is None else price
+                    if "sale_price" in f:
+                        r[14] = "" if sale_price is None else sale_price
             flash("המחיר עודכן.")
         elif action == "barcode":
             # שיוך ברקוד לפריט (ברקוד אחד שייך לפריט אחד בלבד)
@@ -2703,7 +2708,8 @@ def inventory_page():
                     also_touched.append(twin[0])
                     flash(f"{n:g} עברו לשימוש המספרה.")
                 elif src[12] == "sale":
-                    flash(f"נרשם: נמכרו {n:g}.")
+                    sp = _num(src[14])
+                    flash(f"נרשם: נמכרו {n:g}" + (f" · {n * sp:,.0f}₪ (לרשום בסגירת יום)" if sp else "") + ".")
                 else:
                     flash(f"ירדו {n:g}.")
         elif action in ("count", "add_units"):
@@ -2752,6 +2758,7 @@ def inventory_page():
                 unit = "יחידה"
             min_units = _money(f.get("min"))
             pack_price = _money(f.get("pack_price"))
+            sale_price = _money(f.get("sale_price")) if new_kind == "sale" else None
             if extra and size:
                 if units is None:
                     units = 0.0
@@ -2774,6 +2781,8 @@ def inventory_page():
                 existing[7] = today
                 if pack_price is not None:
                     existing[10] = pack_price
+                if sale_price is not None:
+                    existing[14] = sale_price
                 if min_units is not None:
                     existing[8] = min_units
                 touched = existing[0]
@@ -2784,7 +2793,8 @@ def inventory_page():
                 touched = uuid.uuid4().hex[:10]
                 rows.append([touched, material, company, number, units, size, unit, today,
                              "" if min_units is None else min_units, "",
-                             "" if pack_price is None else pack_price, itype, new_kind, barcode])
+                             "" if pack_price is None else pack_price, itype, new_kind, barcode,
+                             "" if sale_price is None else sale_price])
                 flash("הפריט נשמר במלאי.")
         _rewrite_tab(_inventory_rows_cache, INVENTORY_TAB, INVENTORY_SHEET_DATA_RANGE, rows)
         reset = set(merged_ids) | ({touched} if touched else set()) | set(also_touched)

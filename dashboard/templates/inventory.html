@@ -43,6 +43,7 @@
   .hitform { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
   .hitform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   .hitform input { width: 90px; padding: 10px; border-radius: 10px; font-size: 16px; text-align: center; }
+  .sp { color: var(--accent); }
   h3.grp { margin: 10px 0 0; font-size: 17px; }
   h3.grp small { color: var(--muted); font-weight: 400; }
   .attach { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
@@ -112,7 +113,7 @@
   {% set sh = scan_hit %}
   <section class="sec scannew" id="scanHit">
     <h2>📷 {{ sh.material }}{% if sh.type %} {{ sh.type }}{% endif %}{% if sh.company %} · {{ sh.company }}{% endif %}</h2>
-    <p class="note">{{ 'למכירה' if sh.kind == 'sale' else 'לשימוש המספרה' }} · נשארו <b>{{ qty(sh.left) }}</b></p>
+    <p class="note">{{ 'למכירה' if sh.kind == 'sale' else 'לשימוש המספרה' }} · נשארו <b>{{ qty(sh.left) }}</b>{% if sh.kind == 'sale' and sh.sale_price %} · מחיר מכירה <b class="sp">{{ '{:g}'.format(sh.sale_price) }}₪</b>{% endif %}</p>
     <form method="post" class="hitform"><input type="hidden" name="action" value="take"><input type="hidden" name="id" value="{{ sh.id }}"><input type="hidden" name="kind" value="{{ kind }}">
       <label>כמות<input name="units" inputmode="decimal" value="1" required></label>
       {% if sh.kind == 'sale' %}
@@ -164,6 +165,7 @@
       <label>{{ 'גודל (רשות)' if by_units else 'גודל אריזה' }}<input name="size" inputmode="decimal" value="{{ scan_new.guess.size if scan_new and scan_new.guess else '' }}"{% if by_units %} placeholder="למשל 300 מ&quot;ל"{% else %} required{% endif %}></label>
       <label>יחידה<select name="unit">{% for u in units %}<option{% if (scan_new and scan_new.guess and scan_new.guess.size and u == scan_new.guess.unit) or (not (scan_new and scan_new.guess and scan_new.guess.size) and by_units and u == 'מ"ל') %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
       <label>{{ 'מחיר קנייה ליחידה ₪ (רשות)' if by_units else 'מחיר לאריזה ₪ (רשות)' }}<input name="pack_price" inputmode="decimal"></label>
+      {% if kind == 'products' %}<label class="saleprice">מחיר מכירה ללקוח ₪<input name="sale_price" inputmode="decimal" placeholder="רק למוצר למכירה"></label>{% endif %}
       <label>התראה מתחת ל (רשות)<input name="min" inputmode="decimal"></label>
       {% if scan_new or kind == 'products' %}<label>ברקוד (רשות)<input name="barcode" inputmode="numeric" value="{{ scan_new.code if scan_new else '' }}"></label>{% endif %}
       <button class="btn-gold" type="submit">💾 שמירה</button>
@@ -193,7 +195,7 @@
         <summary>
           <span class="name">{{ it.material }}{% if it.type %} {{ it.type }}{% endif %}{% if it.number %} {{ it.number }}{% endif %}{% if it.company %} · {{ it.company }}{% endif %}</span>
           <span class="left"><b>{{ qty(it.left) }}</b><small>{{ 'יחידות' if it.unit == 'יחידה' or prod else 'אריזות' }}</small></span>
-          <span class="sub">{% if it.unit != 'יחידה' %}אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · {% endif %}נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} {% if it.unit != 'יחידה' and it.kind != 'sale' and (it.used or not prod) %} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% endif %}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ {{ 'ליחידה' if it.unit == 'יחידה' else 'לאריזה' }}{% endif %}{% if it.barcode %} · 📷{% endif %}</span>
+          <span class="sub">{% if it.unit != 'יחידה' %}אריזה {{ "{:g}".format(it.size) }} {{ it.unit }} · {% endif %}נספרו {{ qty(it.units) }} ב-{{ it.counted_at[8:10] }}/{{ it.counted_at[5:7] }} {% if it.unit != 'יחידה' and it.kind != 'sale' and (it.used or not prod) %} · נוצלו {{ qty(it.used) }} {{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}{% endif %}{% if it.min is not none %} · מינימום {{ qty(it.min) }}{% endif %}{% if it.pack_price %} · {{ '{:g}'.format(it.pack_price) }}₪ {{ 'ליחידה' if it.unit == 'יחידה' else 'לאריזה' }}{% endif %}{% if it.sale_price and it.kind == 'sale' %} · <b class="sp">מכירה {{ '{:g}'.format(it.sale_price) }}₪</b>{% if it.pack_price %} (רווח {{ '{:g}'.format(it.sale_price - it.pack_price) }}₪){% endif %}{% endif %}{% if it.barcode %} · 📷{% endif %}</span>
           <span class="bar"><i style="width:{{ [[pct, 0]|max, 100]|min|round(1) }}%"></i></span>
         </summary>
         <div class="body">
@@ -212,7 +214,8 @@
               <label>ספירה מחדש<input name="units" inputmode="decimal" placeholder="{{ cnt }}"></label>
               {% if not prod %}<label>ועוד שארית<input name="extra" inputmode="decimal" placeholder="{{ 'גרם' if it.unit in ['גרם','ק"ג'] else 'מ"ל' }}"></label>{% endif %}<button class="small" type="submit">✔ עדכון</button></form>
             <form method="post"><input type="hidden" name="action" value="price"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
-              <label>{{ 'מחיר ליחידה ₪' if prod else 'מחיר לאריזה ₪' }}<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label><button class="small" type="submit">💾</button></form>
+              <label>{{ 'מחיר קנייה ₪' if prod else 'מחיר לאריזה ₪' }}<input name="pack_price" inputmode="decimal" value="{{ '' if it.pack_price is none else ('{:g}'.format(it.pack_price)) }}"></label>
+              {% if it.kind == 'sale' %}<label>מחיר מכירה ₪<input name="sale_price" inputmode="decimal" value="{{ '' if it.sale_price is none else ('{:g}'.format(it.sale_price)) }}"></label>{% endif %}<button class="small" type="submit">💾</button></form>
             <form method="post"><input type="hidden" name="action" value="barcode"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
               <label>ברקוד<input name="barcode" inputmode="numeric" value="{{ it.barcode }}" style="width:140px"></label><button class="small" type="submit">💾</button></form>
             <form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{{ it.id }}"><input type="hidden" name="tab" value="{{ company }}"><input type="hidden" name="kind" value="{{ kind }}">
@@ -292,6 +295,12 @@
   const hit = document.querySelector(".item.hit");
   if (document.getElementById("scanHit")) { document.getElementById("scanHit").scrollIntoView({ block: "start" }); }
   else if (hit) { hit.scrollIntoView({ block: "center" }); const t = hit.querySelector('form input[name="units"]'); if (t) t.focus({ preventScroll: true }); }
+})();
+(function () {
+  const sel = document.querySelector('select[name="purpose"]'), sp = document.querySelector(".saleprice");
+  if (!sel || !sp) return;
+  const upd = () => { sp.hidden = sel.value !== "sale"; };
+  sel.addEventListener("change", upd); upd();
 })();
 function confirmDel(btn) {
   if (btn.dataset.armed) return true;
