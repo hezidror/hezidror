@@ -2833,6 +2833,9 @@ def inventory_page():
             return redirect(url_for("inventory_page", kind=kind_of(hit) or None,
                                     company=None if kind_of(hit) == "products" else (hit["company"] or "ללא חברה"),
                                     open=hit["id"], scanned=1))
+        if kind != "products":
+            # ברקוד חדש הוא כמעט תמיד מוצר: פותחים את הטופס בלשונית מלאי המוצרים
+            return redirect(url_for("inventory_page", kind="products", scan=scan))
         guess = lookup_barcode(scan)
         scan_new = {"code": scan, "guess": guess,
                     "choices": sorted(({"id": it["id"], "label": " ".join(x for x in (it["material"], it["type"], it["number"], "· " + it["company"] if it["company"] else "") if x)}
