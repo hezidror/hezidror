@@ -44,6 +44,15 @@
   .hitform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   .hitform input { width: 90px; padding: 10px; border-radius: 10px; font-size: 16px; text-align: center; }
   .sp { color: var(--accent); }
+  .namef { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; }
+  .namef .nlab { font-size: 13px; color: var(--muted); }
+  .namerow { display: flex; gap: 6px; }
+  .namerow input { flex: 1; min-width: 0; }
+  .ocrbtn { display: inline-flex; align-items: center; justify-content: center; min-width: 46px; cursor: pointer; border: 1px solid var(--line); border-radius: 10px; font-size: 20px; }
+  .ocrmsg { color: var(--muted); font-size: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button { border: 1px solid var(--accent); background: none; color: var(--ink); border-radius: 999px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
+  .chips button.co { border-style: dashed; color: var(--muted); }
   h3.grp { margin: 10px 0 0; font-size: 17px; }
   h3.grp small { color: var(--muted); font-weight: 400; }
   .attach { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 0; }
@@ -155,7 +164,11 @@
       {% if kind == 'straight' %}<input type="hidden" name="material" value="החלקה">
       {% elif kind == 'rinse' %}<input type="hidden" name="material" value="שטיפה">
       {% elif kind == 'products' %}<label>המוצר הוא<select name="purpose"><option value="sale">🛍️ למכירה</option><option value="salon">🧺 לשימוש המספרה</option></select></label>
-      <label>שם המוצר<input name="material" placeholder="למשל שמפו, מסכה, כפפות" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required></label>
+      <div class="namef"><span class="nlab">שם המוצר</span>
+        <span class="namerow"><input name="material" id="prodName" placeholder="למשל שמפו, מסכה, כפפות" value="{{ scan_new.guess.name if scan_new and scan_new.guess else '' }}" required>
+          <label class="small ocrbtn" title="צילום התווית">📸<input type="file" id="labelPhoto" accept="image/*" capture="environment" hidden></label></span>
+        <span class="ocrmsg" id="ocrMsg" hidden></span>
+        <span class="chips" id="ocrChips"></span></div>
       {% else %}<label>חומר<input name="material" list="mats" value="{{ 'צבע' if kind else '' }}" required></label>{% endif %}
       <label>חברה<input name="company" value="{{ scan_new.guess.brand if scan_new and scan_new.guess and scan_new.guess.brand else (company if company and company != 'ללא חברה' else '') }}"></label>
       {% if kind == 'noammonia' %}<input type="hidden" name="type" value="ללא אמוניה">
@@ -368,6 +381,74 @@
   if (!sel || !sp) return;
   const upd = () => { sp.hidden = sel.value !== "sale"; };
   sel.addEventListener("change", upd); upd();
+})();
+// צילום התווית: קריאת הטקסט מהתמונה (בטלפון עצמו, בלי לשלוח לשום מקום) והצעת שם המוצר
+(function () {
+  const inp = document.getElementById("labelPhoto"); if (!inp) return;
+  const name = document.getElementById("prodName"), msg = document.getElementById("ocrMsg"), chips = document.getElementById("ocrChips");
+  const company = document.querySelector('form.add input[name="company"]');
+  const say = (t) => { msg.hidden = !t; msg.textContent = t || ""; };
+  let worker = null;
+  function loadTess() {
+    return new Promise((ok, bad) => {
+      if (window.Tesseract) return ok();
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+      s.onload = ok; s.onerror = () => bad(new Error("tess")); document.head.appendChild(s);
+    });
+  }
+  // שני גדלים: גדול לטקסט קטן, וקטן לאותיות ענקיות (לוגו / שם החברה) שבגודל מלא לא נקראות
+  async function shrink(file, max) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = img.naturalWidth * sc; c.height = img.naturalHeight * sc;
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return { c, k: 1 / Math.max(c.width, c.height) };
+    } finally { URL.revokeObjectURL(url); }
+  }
+  // השורות עם האותיות הכי גדולות בתווית הן בדרך כלל שם המוצר והחברה
+  function candidates(runs) {
+    const seen = new Set(), out = [];
+    runs.flatMap(({ data, k }) => (data.lines || []).map(l => {
+      const t = l.text.replace(/[|_~=<>{}\[\]\\*•®™©]/g, " ").replace(/\s+/g, " ").trim();
+      return { t, h: (l.bbox.y1 - l.bbox.y0) * k, conf: l.confidence };
+    })).filter(l => (l.t.match(/[A-Za-z\u0590-\u05FF]/g) || []).length >= 3 && l.conf > 40 && l.t.length <= 40)
+      .sort((a, b) => b.h - a.h)
+      .forEach(l => { const k = l.t.toLowerCase(); if (!seen.has(k) && out.length < 6) { seen.add(k); out.push(l.t); } });
+    return out;
+  }
+  inp.addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    chips.innerHTML = ""; say("קורא את התווית... (בפעם הראשונה זה לוקח כחצי דקה)");
+    try {
+      await loadTess();
+      if (!worker) worker = await Tesseract.createWorker(["eng", "heb"]);
+      const runs = [];
+      for (const max of [1600, 640]) {
+        const { c, k } = await shrink(f, max);
+        runs.push({ data: (await worker.recognize(c)).data, k });
+      }
+      const c = candidates(runs);
+      if (!c.length) { say("לא הצלחתי לקרוא טקסט. מצלמים שוב מקרוב, ישר מול השם, עם אור טוב."); return; }
+      say("לוחצים על השם הנכון (אפשר כמה - הם מתחברים). על ⇢ חברה כדי למלא את החברה.");
+      if (!name.value.trim()) name.value = c[0];
+      c.forEach(t => {
+        const b = document.createElement("button"); b.type = "button"; b.textContent = t;
+        b.addEventListener("click", () => {
+          name.value = name.dataset.ocr === "1" && name.value.trim() && !name.value.includes(t) ? name.value.trim() + " " + t : t;
+          name.dataset.ocr = "1";
+        });
+        chips.appendChild(b);
+        if (company) {
+          const co = document.createElement("button"); co.type = "button"; co.className = "co"; co.textContent = "⇢ חברה";
+          co.title = "למלא את החברה: " + t; co.addEventListener("click", () => { company.value = t; });
+          chips.appendChild(co);
+        }
+      });
+    } catch (err) { say("לא הצלחתי לקרוא את התמונה כרגע. אפשר להקליד את השם."); }
+  });
 })();
 function confirmDel(btn) {
   if (btn.dataset.armed) return true;
